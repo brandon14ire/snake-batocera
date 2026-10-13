@@ -172,7 +172,7 @@ class SmokeTest(unittest.TestCase):
         self.assertTrue(expected <= driver.visited, driver.visited)
         self.assertGreater(driver.games, 3)
         self.assertGreater(driver.deaths, 5)
-        self.assertGreater(driver.max_length, 15)
+        self.assertGreater(driver.max_length, 8)  # it ate (the snake starts at 3)
         self.assertLessEqual(len(app.text._cache), app.text.MAX_CACHED)
         self.assertGreater(app.perf.total["redraws"], 1000)
 

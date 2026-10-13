@@ -150,9 +150,10 @@ used and a warning is written to the log.
 
 ## How the game plays
 
-- The snake starts at 7 cells a second and speeds up by 0.5 every 5 foods,
-  up to 15. Each food scores 10 points and makes the snake one cell longer;
-  the score flashes red when it goes up.
+- The snake starts slowly, at 4 cells a second, and every food makes it a
+  little faster (0.2 cells a second more), up to 15 after 55 foods. Each food
+  scores 10 points and makes the snake one cell longer; the score flashes red
+  when it goes up.
 - The edges wrap: leaving one side brings you in on the opposite side. Red
   marks outside the board show where the snake is crossing.
 - The only way to die is running into your own body. Moving into the cell your

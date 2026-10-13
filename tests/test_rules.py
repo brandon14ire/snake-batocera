@@ -186,33 +186,36 @@ class TimingTest(unittest.TestCase):
 
 class SpeedTest(unittest.TestCase):
     def test_ramp(self):
-        self.assertEqual(rules.speed_for(0), 7.0)
-        self.assertEqual(rules.speed_for(4), 7.0)
-        self.assertEqual(rules.speed_for(5), 7.5)
-        self.assertEqual(rules.speed_for(9), 7.5)
-        self.assertEqual(rules.speed_for(10), 8.0)
-        self.assertEqual(rules.speed_for(80), 15.0)
+        self.assertEqual(rules.speed_for(0), 4.0)
+        self.assertAlmostEqual(rules.speed_for(1), 4.2)
+        self.assertAlmostEqual(rules.speed_for(10), 6.0)
+        self.assertAlmostEqual(rules.speed_for(30), 10.0)
+        self.assertAlmostEqual(rules.speed_for(55), 15.0)
+        self.assertEqual(rules.speed_for(56), rules.MAX_SPEED)
         self.assertEqual(rules.speed_for(500), rules.MAX_SPEED)
 
-    def test_ramp_is_monotonic_and_capped(self):
+    def test_ramp_rises_with_every_food_until_the_cap(self):
         speeds = [rules.speed_for(n) for n in range(200)]
-        self.assertEqual(speeds, sorted(speeds))
-        self.assertEqual(max(speeds), 15.0)
+        cap = speeds.index(rules.MAX_SPEED)
+        self.assertTrue(all(a < b for a, b in zip(speeds[:cap], speeds[1:cap + 1])))
+        self.assertTrue(all(v == rules.MAX_SPEED for v in speeds[cap:]))
+        # Gradual: no single food changes the speed by more than a fifth of a cell per second.
+        self.assertLessEqual(max(b - a for a, b in zip(speeds, speeds[1:])), 0.2 + 1e-9)
 
-    def test_game_speeds_up_after_five_foods(self):
+    def test_game_speeds_up_as_it_eats(self):
         g = rules.Game(cols=40, rows=5, snake=[(2, 2), (1, 2), (0, 2)], direction=RIGHT,
                        food=(3, 2), rng=random.Random(0))
+        self.assertEqual(g.speed, rules.START_SPEED)
         for x in range(3, 8):
             g.food = (x, 2)
             g.step()
         self.assertEqual(g.foods, 5)
-        self.assertEqual(g.speed, 7.5)
+        self.assertAlmostEqual(g.speed, 5.0)
         # One update call long enough for several moves uses the new speed.
         g.food = (39, 0)
         g._acc = 0.0
         events = g.update(1.0)
-        self.assertEqual(events.count(rules.MOVED), 7)  # 7.5 moves in 1 s
-
+        self.assertEqual(events.count(rules.MOVED), 5)  # 5 moves a second now
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,10 +16,9 @@ RIGHT = (1, 0)
 DIRECTIONS = (UP, DOWN, LEFT, RIGHT)
 
 POINTS_PER_FOOD = 10
-START_SPEED = 7.0       # moves per second
-SPEED_STEP = 0.5        # added every SPEED_EVERY foods...
-SPEED_EVERY = 5
-MAX_SPEED = 15.0        # ...up to this
+START_SPEED = 4.0       # moves per second: a gentle start
+SPEED_PER_FOOD = 0.2    # each food speeds the snake up a little...
+MAX_SPEED = 15.0        # ...up to this (reached after 55 foods)
 START_LENGTH = 3
 TURN_BUFFER = 2         # turns that can be queued between two moves
 
@@ -35,8 +34,9 @@ def opposite(d):
 
 
 def speed_for(foods):
-    """Moves per second after eating `foods` items."""
-    return min(START_SPEED + SPEED_STEP * (foods // SPEED_EVERY), MAX_SPEED)
+    """Moves per second after eating `foods` items: a small, steady increase
+    with every food, so the game speeds up gradually rather than in jumps."""
+    return min(START_SPEED + SPEED_PER_FOOD * foods, MAX_SPEED)
 
 
 class Game:
