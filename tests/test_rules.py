@@ -184,6 +184,33 @@ class TimingTest(unittest.TestCase):
         self.assertFalse(g.turn(DOWN))
 
 
+class WallsTest(unittest.TestCase):
+    """With wrap off (Settings), the edges are walls."""
+
+    def test_every_edge_is_a_wall(self):
+        cases = [((COLS - 1, 5), RIGHT), ((0, 5), LEFT), ((5, 0), UP), ((5, ROWS - 1), DOWN)]
+        for head, d in cases:
+            tail = (head[0] - d[0], head[1] - d[1])
+            g = rules.Game(rng=random.Random(1), snake=[head, tail], direction=d,
+                           food=(10, 10), wrap=False)
+            self.assertEqual(g.step(), [rules.DIED], (head, d))
+            self.assertTrue(g.over)
+            self.assertEqual(list(g.snake), [head, tail])  # frozen before the fatal move
+
+    def test_moving_along_a_wall_is_fine(self):
+        g = rules.Game(rng=random.Random(1), snake=[(3, 0), (2, 0)], direction=RIGHT,
+                       food=(10, 10), wrap=False)
+        self.assertEqual(g.step(), [rules.MOVED])
+        self.assertEqual(g.head, (4, 0))
+
+    def test_wrap_is_the_default(self):
+        g = rules.Game(rng=random.Random(1), snake=[(COLS - 1, 5), (COLS - 2, 5)],
+                       direction=RIGHT, food=(10, 10))
+        self.assertTrue(g.wrap)
+        self.assertEqual(g.step(), [rules.MOVED])
+        self.assertEqual(g.head, (0, 5))
+
+
 class SpeedTest(unittest.TestCase):
     def test_ramp(self):
         self.assertEqual(rules.speed_for(0), 4.0)

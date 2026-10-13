@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "snake"))
 import pygame  # noqa: E402
 
 from snake_game import input as inp  # noqa: E402
-from snake_game import layout, rules, screens, states, theme  # noqa: E402
+from snake_game import layout, render, rules, screens, states, theme  # noqa: E402
 
 DEMO_SNAKE = screens.DEMO_PLAY_PATH
 
@@ -92,7 +92,10 @@ def _with_players(session, players=SAMPLE_PLAYERS):
     board = session.leaderboard
     for i, (name, best, games) in enumerate(players):
         p = board.add(name)
-        p.best, p.games, p.last_played = best, games, 100 - i
+        p.scores["wrap"] = [best, games]
+        if i % 2 == 0:  # every other player has a walls score too
+            p.scores["walls"] = [best // 3, max(1, games // 2)]
+        p.last_played = 100 - i
     return session
 
 
@@ -130,10 +133,10 @@ def entry_message(surf, text, lay):
     e.draw(surf, text, lay)
 
 
-def board(players):
+def board(players, mode="wrap"):
     def draw(surf, text, lay):
         session = _with_players(_session(), players)
-        session.best = 480
+        session.wrap = mode == "wrap"
         states.LeaderboardState(session).draw(surf, text, lay)
     return draw
 
@@ -193,6 +196,31 @@ def secret_done(surf, text, lay):
     menu.draw(surf, text, lay)
 
 
+def settings(wrap):
+    def draw(surf, text, lay):
+        session = _session()
+        session.wrap = wrap
+        session.best = 480
+        states.SettingsState(session).draw(surf, text, lay)
+    return draw
+
+
+def start_walls(surf, text, lay):
+    session = _session()
+    session.wrap, session.best = False, 480
+    states.MenuState(session).draw(surf, text, lay)
+
+
+def play_walls(surf, text, lay):
+    session = _session()
+    session.wrap = False
+    p = _play(session)
+    p.game.wrap = False
+    p.game.snake.clear()
+    p.game.snake.extend(render.walk((18, 12), "R4U2R6U4", 32, 17))
+    p.draw(surf, text, lay)
+
+
 SCREENS = {
     "start": start(0), "start_pad": start(1), "play": play, "play_flash": play_flash,
     "pause": pause(), "disconnected": pause(disconnected=True),
@@ -202,10 +230,12 @@ SCREENS = {
     "picker": picker, "picker_first": picker_first, "entry": entry,
     "entry_message": entry_message, "leaderboard": board(SAMPLE_PLAYERS),
     "leaderboard_long": board([("P%02d" % n, 1000 - 10 * n, n) for n in range(1, 31)]),
-    "leaderboard_empty": board([]), "gameover_named": gameover_named,
+    "leaderboard_empty": board([]), "leaderboard_walls": board(SAMPLE_PLAYERS, "walls"), "gameover_named": gameover_named,
     "gameover_named_best": gameover_named_best, "secret": secret,
     "secret_options": secret_options, "secret_confirm": secret_confirm,
     "secret_rename": secret_rename, "secret_done": secret_done,
+    "settings": settings(True), "settings_walls": settings(False),
+    "start_walls": start_walls, "play_walls": play_walls,
 }
 
 

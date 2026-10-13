@@ -111,9 +111,22 @@ def make_zip(dest, files, zip_path):
 def build(src=SRC, out=OUT, zip_too=False):
     """Build out/snake from src. Returns (files, problems)."""
     dest = os.path.join(out, "snake")
+    # If the game was run from dist/snake on this computer, it saved scores
+    # and settings in dist/snake/save: keep them across rebuilds. They are
+    # never part of the build (copy_tree skips save/, and the zip only holds
+    # the copied files).
+    save = os.path.join(dest, "save")
+    kept = None
+    if os.path.isdir(save):
+        kept = os.path.join(out, ".save-kept")
+        if os.path.exists(kept):
+            shutil.rmtree(kept)
+        os.replace(save, kept)
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     os.makedirs(dest)
+    if kept:
+        os.replace(kept, save)
     files = copy_tree(src, dest)
     problems = check(dest, files)
     if zip_too and not problems:

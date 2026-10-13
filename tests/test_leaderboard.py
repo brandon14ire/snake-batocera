@@ -49,13 +49,13 @@ class LeaderboardTest(unittest.TestCase):
     def test_record_keeps_the_best_and_counts_games(self):
         r = self.board.record("anna", 120)
         self.assertTrue(r.personal_best)
-        self.assertEqual((r.previous_best, r.player.best, r.player.games), (0, 120, 1))
+        self.assertEqual((r.previous_best, r.player.best("wrap"), r.player.games("wrap")), (0, 120, 1))
         r = self.board.record("ANNA", 80)
         self.assertFalse(r.personal_best)
-        self.assertEqual((r.previous_best, r.player.best, r.player.games), (120, 120, 2))
+        self.assertEqual((r.previous_best, r.player.best("wrap"), r.player.games("wrap")), (120, 120, 2))
         r = self.board.record("Anna", 200)
         self.assertTrue(r.personal_best)
-        self.assertEqual((r.previous_best, r.player.best, r.player.games), (120, 200, 3))
+        self.assertEqual((r.previous_best, r.player.best("wrap"), r.player.games("wrap")), (120, 200, 3))
         self.assertEqual(len(self.board.players), 1)
         self.assertIsNone(self.board.record("", 50))
 
@@ -79,7 +79,7 @@ class LeaderboardTest(unittest.TestCase):
         self.board.record("anna", 480)
         self.board.record("tom", 370)
         copy = Leaderboard.from_json(self.board.to_json())
-        self.assertEqual([(p.name, p.best, p.games) for p in copy.ranked()],
+        self.assertEqual([(p.name, p.best("wrap"), p.games("wrap")) for p in copy.ranked()],
                          [("ANNA", 480, 1), ("TOM", 370, 1)])
         self.assertEqual([p.name for p in copy.recent()], ["TOM", "ANNA"])
 
@@ -92,8 +92,10 @@ class LeaderboardTest(unittest.TestCase):
             {"name": "big", "best": 10 ** 9, "games": True},
         ]}
         board = Leaderboard.from_json(raw)
-        self.assertEqual([(p.name, p.best, p.games) for p in board.ranked()],
-                         [("BIG", 9999, 0), ("ANNA", 480, 3), ("TOM", 0, 0)])
+        kept = sorted((p.name, p.best("wrap"), p.games("wrap")) for p in board.players)
+        self.assertEqual(kept, [("ANNA", 480, 3), ("BIG", 9999, 0), ("TOM", 0, 0)])
+        # The Wrap board only lists players who have played it (games > 0).
+        self.assertEqual([p.name for p in board.ranked("wrap")], ["ANNA"])
         for bad in (None, [], "x", {"players": "x"}, {"players": None}):
             self.assertEqual(Leaderboard.from_json(bad).players, [])
 
@@ -110,13 +112,45 @@ class LeaderboardTest(unittest.TestCase):
         self.board.record("anna", 480)
         self.assertIsNone(self.board.rename("tom", " Tommy "))
         tommy = self.board.find("tommy")
-        self.assertEqual((tommy.best, tommy.games), (370, 2))
+        self.assertEqual((tommy.best("wrap"), tommy.games("wrap")), (370, 2))
         self.assertIsNone(self.board.find("tom"))
         self.assertEqual(self.board.rename("tommy", "anna"), "ANNA is already a player")
         self.assertEqual(self.board.rename("tommy", "!!"), "Type a name first")
         self.assertEqual(self.board.rename("nobody", "x"), "That player is gone")
         self.assertIsNone(self.board.rename("tommy", "TOMMY"))  # same name: fine
         self.assertEqual(len(self.board.players), 2)
+
+    def test_modes_have_separate_boards(self):
+        self.board.record("anna", 480, "wrap")
+        self.board.record("tom", 300, "wrap")
+        r = self.board.record("anna", 90, "walls")
+        self.assertEqual((r.mode, r.previous_best, r.personal_best, r.rank, r.total),
+                         ("walls", 0, True, 1, 1))
+        anna = self.board.find("anna")
+        self.assertEqual((anna.best("wrap"), anna.games("wrap")), (480, 1))
+        self.assertEqual((anna.best("walls"), anna.games("walls")), (90, 1))
+        self.assertEqual(anna.total_games, 2)
+        self.assertEqual([p.name for p in self.board.ranked("wrap")], ["ANNA", "TOM"])
+        self.assertEqual([p.name for p in self.board.ranked("walls")], ["ANNA"])
+        r = self.board.record("tom", 120, "walls")
+        self.assertEqual((r.rank, r.total), (1, 2))       # TOM leads Walls...
+        self.assertEqual(self.board.rank(self.board.find("tom"), "wrap"), 2)  # ...not Wrap
+        self.assertEqual((self.board.top("wrap"), self.board.top("walls")), (480, 120))
+        self.assertEqual(len(self.board.players), 2)       # still one row per name
+
+    def test_both_modes_survive_json(self):
+        self.board.record("anna", 480, "wrap")
+        self.board.record("anna", 90, "walls")
+        copy = Leaderboard.from_json(self.board.to_json())
+        anna = copy.find("anna")
+        self.assertEqual((anna.best("wrap"), anna.best("walls")), (480, 90))
+        self.assertEqual(self.board.to_json()["version"], 2)
+
+    def test_old_format_is_wrap(self):
+        board = Leaderboard.from_json({"players": [{"name": "old", "best": 70, "games": 4}]})
+        old = board.find("old")
+        self.assertEqual((old.best("wrap"), old.games("wrap"), old.played("walls")),
+                         (70, 4, False))
 
     def test_player_cap_drops_the_longest_unplayed(self):
         for n in range(leaderboard.MAX_PLAYERS):
@@ -150,7 +184,8 @@ class StoreTest(unittest.TestCase):
 
     def rows(self):
         with closing(sqlite3.connect(self.db_path)) as con:
-            return sorted(con.execute("SELECT name, best, games FROM players").fetchall())
+            return sorted(con.execute("SELECT name, best, games FROM scores "
+                                      "WHERE mode = 'wrap'").fetchall())
 
     def test_saved_in_the_database_and_reloaded(self):
         store = storage.Store(self.tmp)
@@ -160,7 +195,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.rows(), [("ANNA", 480, 1), ("TOM", 370, 1)])
         self.assertFalse(os.path.exists(self.json_path))
         again = Leaderboard.from_json(storage.Store(self.tmp).load_leaderboard())
-        self.assertEqual(again.find("anna").best, 480)
+        self.assertEqual(again.find("anna").best("wrap"), 480)
         self.assertEqual([p.name for p in again.recent()], ["TOM", "ANNA"])
 
     def test_old_json_is_imported_once(self):
@@ -168,12 +203,12 @@ class StoreTest(unittest.TestCase):
             json.dump(self.board(("brandon", 20)).to_json(), fh)
         with self.assertLogs("snake", level="INFO"):
             session = states.Session(store=storage.Store(self.tmp))
-        self.assertEqual(session.leaderboard.find("brandon").best, 20)
+        self.assertEqual(session.leaderboard.find("brandon").best("wrap"), 20)
         self.assertEqual(self.rows(), [("BRANDON", 20, 1)])          # imported at start-up
         self.assertFalse(os.path.exists(self.json_path))
         self.assertTrue(os.path.exists(self.json_path + ".imported"))
         later = states.Session(store=storage.Store(self.tmp))
-        self.assertEqual(later.leaderboard.find("brandon").best, 20)
+        self.assertEqual(later.leaderboard.find("brandon").best("wrap"), 20)
 
     def test_database_wins_over_a_leftover_json(self):
         storage.Store(self.tmp).save_leaderboard(self.board(("anna", 480)).to_json())
@@ -196,8 +231,8 @@ class StoreTest(unittest.TestCase):
     def test_failed_save_rolls_back(self):
         store = storage.Store(self.tmp)
         store.save_leaderboard(self.board(("anna", 480)).to_json())
-        bad = {"players": [{"name": "X", "best": 1, "games": 1, "last_played": 0},
-                           {"name": "X", "best": 2, "games": 1, "last_played": 0}]}
+        bad = {"players": [{"name": "X", "last_played": 0, "modes": {"wrap": {"best": 1, "games": 1}}},
+                           {"name": "X", "last_played": 0, "modes": {"wrap": {"best": 2, "games": 1}}}]}
         with self.assertLogs("snake", level="WARNING"):
             store.save_leaderboard(bad)  # duplicate key: the transaction is undone
         self.assertEqual(self.rows(), [("ANNA", 480, 1)])
@@ -210,7 +245,7 @@ class StoreTest(unittest.TestCase):
             again = Leaderboard.from_json(storage.Store(self.tmp).load_leaderboard())
         self.assertTrue(os.path.exists(self.json_path))
         self.assertFalse(os.path.exists(self.db_path))
-        self.assertEqual(again.find("anna").best, 480)
+        self.assertEqual(again.find("anna").best("wrap"), 480)
 
     def test_read_only_folder_still_plays(self):
         storage.Store(self.tmp).save_leaderboard(self.board(("anna", 480)).to_json())
@@ -219,10 +254,45 @@ class StoreTest(unittest.TestCase):
             self.skipTest("running as root: permissions are not enforced")
         store = storage.Store(self.tmp)
         board = Leaderboard.from_json(store.load_leaderboard())  # reading still works
-        self.assertEqual(board.find("anna").best, 480)
+        self.assertEqual(board.find("anna").best("wrap"), 480)
         board.record("tom", 10)
         with self.assertLogs("snake", level="WARNING"):
             self.assertFalse(store.save_leaderboard(board.to_json()))
+
+    def test_old_database_is_converted_to_wrap_scores(self):
+        with closing(sqlite3.connect(self.db_path)) as con:
+            with con:
+                con.execute("CREATE TABLE players (name TEXT PRIMARY KEY, best INTEGER, "
+                            "games INTEGER, last_played REAL)")
+                con.execute("INSERT INTO players VALUES ('BRANDON', 50, 2, 1000.0)")
+        with self.assertLogs("snake", level="INFO"):
+            board = Leaderboard.from_json(storage.Store(self.tmp).load_leaderboard())
+        brandon = board.find("brandon")
+        self.assertEqual((brandon.best("wrap"), brandon.games("wrap")), (50, 2))
+        self.assertFalse(brandon.played("walls"))
+        with closing(sqlite3.connect(self.db_path)) as con:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master")}
+        self.assertNotIn("players", tables)
+        self.assertEqual(self.rows(), [("BRANDON", 50, 2)])
+
+    def test_both_modes_saved_in_the_database(self):
+        board = self.board(("anna", 480))
+        board.record("anna", 90, "walls")
+        storage.Store(self.tmp).save_leaderboard(board.to_json())
+        again = Leaderboard.from_json(storage.Store(self.tmp).load_leaderboard())
+        self.assertEqual((again.find("anna").best("wrap"), again.find("anna").best("walls")),
+                         (480, 90))
+
+    def test_best_score_per_mode(self):
+        path = os.path.join(self.tmp, "highscore.json")
+        with open(path, "w") as fh:
+            json.dump({"best": 20}, fh)                    # a file from before walls mode
+        store = storage.Store(self.tmp)
+        self.assertEqual((store.load_best("wrap"), store.load_best("walls")), (20, 0))
+        store.save_best(70, "walls")
+        with open(path) as fh:
+            self.assertEqual(json.load(fh), {"best": 20, "best_walls": 70})
+        self.assertEqual((store.load_best("wrap"), store.load_best("walls")), (20, 70))
 
     def test_corrupt_json_without_database_is_empty(self):
         with open(self.json_path, "w") as fh:

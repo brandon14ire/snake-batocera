@@ -68,14 +68,16 @@ class StatesTest(unittest.TestCase):
         self.assertIsInstance(self.send(act(inp.PAUSE)), states.PlayState)  # Start button
 
     def test_music_toggle(self):
-        m = self.menu()
-        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))
+        self.menu()
+        settings = self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))
+        self.assertIsInstance(settings, states.SettingsState)
+        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))       # Music
         self.assertFalse(self.session.music)
-        self.assertEqual(m.labels()["music"], "Music: Off")
+        self.assertEqual(settings.options()[1], ("Music", "Off"))
         self.draw()
-        self.send(act(inp.CONFIRM))
+        self.send(act(inp.MOVE, RIGHT))                        # left/right flips too
         self.assertTrue(self.session.music)
-        self.assertIs(self.session.state, m)
+        self.assertIs(self.session.state, settings)
 
     def test_menu_exit(self):
         self.menu()
@@ -288,7 +290,9 @@ class ProgressionTest(unittest.TestCase):
         s.to_menu()
         s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.MOVE, DOWN))
-        s.state.handle(act(inp.CONFIRM))
+        s.state.handle(act(inp.CONFIRM))                       # Settings
+        s.state.handle(act(inp.MOVE, DOWN))
+        s.state.handle(act(inp.CONFIRM))                       # Music
         self.assertFalse(self.sound.music_on)
         self.assertEqual(self.store.load_settings(), {"music": False})
         self.sound = audio.SilentAudio()
@@ -353,6 +357,94 @@ class ProgressionTest(unittest.TestCase):
         self.assertEqual(s.best, 30)
 
 
+class SettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.store = storage.Store(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def session(self):
+        return states.Session(store=self.store, rng_factory=lambda: random.Random(2))
+
+    def open_settings(self, s):
+        s.to_menu()
+        for a in (act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM)):
+            s.state.handle(a)
+        self.assertIsInstance(s.state, states.SettingsState)
+        return s.state
+
+    def test_main_menu_has_settings_instead_of_music(self):
+        s = self.session()
+        s.to_menu()
+        self.assertEqual(s.state.menu.items, ["start", "leaderboard", "settings", "exit"])
+
+    def test_wrap_toggle_is_saved_and_used_by_new_games(self):
+        s = self.session()
+        self.assertTrue(s.wrap)
+        settings = self.open_settings(s)
+        self.assertEqual(settings.menu.current, "wrap")
+        self.assertEqual(settings.options()[0], ("Edge wrap", "On"))
+        settings.handle(act(inp.CONFIRM))
+        self.assertFalse(s.wrap)
+        self.assertEqual(settings.options()[0], ("Edge wrap", "Off"))
+        self.assertEqual(self.store.load_settings(), {"wrap": False})
+        self.assertFalse(self.session().wrap)                     # after a restart
+        s.new_game()
+        self.assertFalse(s.state.game.wrap)
+        s.to_menu()
+        s.state.handle(act(inp.MOVE, DOWN))                       # start screen text follows
+
+    def test_left_right_flip_but_repeats_do_not(self):
+        s = self.session()
+        settings = self.open_settings(s)
+        self.assertTrue(settings.handle(act(inp.MOVE, LEFT)))
+        self.assertFalse(s.wrap)
+        self.assertFalse(settings.handle(act(inp.MOVE, RIGHT, repeat=True)))
+        self.assertFalse(s.wrap)
+        settings.handle(act(inp.MOVE, DOWN))
+        settings.handle(act(inp.MOVE, DOWN))                      # Back
+        self.assertFalse(settings.handle(act(inp.MOVE, RIGHT)))   # nothing to flip
+        settings.handle(act(inp.CONFIRM))
+        self.assertIsInstance(s.state, states.MenuState)
+
+    def test_b_goes_back(self):
+        s = self.session()
+        settings = self.open_settings(s)
+        settings.handle(act(inp.BACK))
+        self.assertIsInstance(s.state, states.MenuState)
+        self.assertTrue(s.running)
+
+    def test_walls_end_the_game(self):
+        self.store.save_setting("wrap", False)
+        s = self.session()
+        s.new_game()
+        play = s.state
+        g = play.game
+        g.snake.clear()
+        g.snake.extend([(g.cols - 1, 3), (g.cols - 2, 3), (g.cols - 3, 3)])
+        g.direction = rules.RIGHT
+        g.food = (5, 10)
+        play.update(1.0 / g.speed)
+        self.assertIsInstance(s.state, states.GameOverState)
+
+    def test_screens_draw_in_both_modes(self):
+        pygame.font.init()
+        text = theme.Text(theme.Fonts())
+        surf = pygame.Surface((1280, 720))
+        lay = layout.Layout(1280, 720)
+        s = self.session()
+        for _ in range(2):
+            settings = self.open_settings(s)
+            settings.draw(surf, text, lay)
+            s.to_menu()
+            s.state.draw(surf, text, lay)
+            s.new_game()
+            s.state.draw(surf, text, lay)
+            s.toggle_wrap()
+
+
 class LeaderboardFlowTest(unittest.TestCase):
     """Dying with a score asks "Who played?", then saves under that name."""
 
@@ -414,7 +506,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.assertEqual(over.result.player.name, "ANNA")
         self.assertEqual((over.result.rank, over.result.total), (1, 1))
         p = self.saved().find("anna")
-        self.assertEqual((p.best, p.games), (120, 1))
+        self.assertEqual((p.best("wrap"), p.games("wrap")), (120, 1))
 
     def test_returning_player_is_preselected(self):
         board = self.s.leaderboard
@@ -427,7 +519,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         over = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))  # TOM
         self.assertTrue(over.personal_best)                 # 200 beats TOM's 50
         self.assertEqual(over.stats()[1], 0)                # set in ink
-        self.assertEqual(self.saved().find("tom").best, 200)
+        self.assertEqual(self.saved().find("tom").best("wrap"), 200)
         self.assertEqual(len(self.saved().players), 2)
         self.assertIn("newbest", self.sound.played)
 
@@ -445,7 +537,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         over = self.die(100)
         self.send(act(inp.CONFIRM))                          # ANNA
         p = self.saved().find("anna")
-        self.assertEqual((p.best, p.games), (300, 2))
+        self.assertEqual((p.best("wrap"), p.games("wrap")), (300, 2))
         stats, emphasis = over.stats()
         self.assertEqual(stats[1], ("Personal best", "0300"))
         self.assertEqual(stats[2], ("Rank of 1", "#1"))
@@ -459,7 +551,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.send(act(inp.PAUSE))                            # Start = Done
         board = self.saved()
         self.assertEqual(len(board.players), 1)
-        self.assertEqual((board.find("anna").best, board.find("anna").games), (400, 2))
+        self.assertEqual((board.find("anna").best("wrap"), board.find("anna").games("wrap")), (400, 2))
 
     def test_dont_save(self):
         over = self.die(150)
@@ -500,7 +592,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.assertEqual(entry.name, "QW ")
         self.send(act(inp.MOVE, UP), act(inp.CONFIRM))       # L, above Space
         self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))  # Done
-        self.assertEqual(self.saved().find("QW L").best, 90)
+        self.assertEqual(self.saved().find("QW L").best("wrap"), 90)
 
     def test_keyboard_is_qwerty(self):
         letters = "".join(value for row in states.KEY_ROWS for _label, value in row
@@ -549,6 +641,62 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.assertIsInstance(self.send(act(inp.BACK, source="pad")), states.MenuState)
         self.assertTrue(self.s.running)
 
+    # -- wrap and walls leaderboards ---------------------------------------
+    def test_walls_games_go_on_the_walls_board(self):
+        self.s.leaderboard.record("anna", 300, "wrap")
+        self.s.toggle_wrap()                                  # walls
+        self.assertEqual(self.s.mode, "walls")
+        over = self.die(80)
+        picker = self.s.state
+        self.assertEqual(picker.player_rows(), [("ANNA", "\u2014")])  # no walls score yet
+        self.send(act(inp.CONFIRM))                           # ANNA
+        self.assertEqual((over.result.mode, over.result.rank, over.result.total),
+                         ("walls", 1, 1))
+        anna = self.saved().find("anna")
+        self.assertEqual((anna.best("wrap"), anna.best("walls")), (300, 80))
+        self.assertEqual(over.stats()[0][2], ("Rank of 1", "#1"))
+
+    def test_best_score_follows_the_mode(self):
+        self.s.leaderboard.record("anna", 300, "wrap")
+        s = self.session()
+        self.assertEqual(s.best, 0)                           # store has no leaderboard
+        board = Leaderboard()
+        board.record("anna", 300, "wrap")
+        board.record("anna", 40, "walls")
+        self.store.save_leaderboard(board.to_json())
+        s = self.session()
+        self.assertEqual((s.best, s.bests["walls"]), (300, 40))
+        s.toggle_wrap()
+        self.assertEqual(s.best, 40)
+        s.best = 90                                           # a new walls best...
+        s.commit_best()
+        # Both are written: the wrap best came from the leaderboard (300).
+        self.assertEqual((self.store.load_best("wrap"), self.store.load_best("walls")), (300, 90))
+
+    def test_leaderboard_switches_between_modes(self):
+        board = self.s.leaderboard
+        board.record("anna", 300, "wrap")
+        board.record("tom", 50, "walls")
+        self.s.toggle_wrap()                                  # walls is the current mode
+        screen = states.LeaderboardState(self.s)
+        self.s.switch(screen)
+        self.assertEqual(screen.mode, "walls")                # opens on the current mode
+        self.assertEqual([r[1] for r in screen.rows()], ["TOM"])
+        self.assertTrue(screen.handle(act(inp.MOVE, RIGHT)))
+        self.assertEqual(screen.mode, "wrap")
+        self.assertEqual([r[1] for r in screen.rows()], ["ANNA"])
+        self.assertFalse(screen.handle(act(inp.MOVE, LEFT, repeat=True)))
+        self.assertTrue(screen.handle(act(inp.MOVE, LEFT)))
+        self.assertEqual(screen.mode, "walls")
+
+    def test_secret_menu_shows_both_bests(self):
+        board = self.s.leaderboard
+        board.record("anna", 300, "wrap")
+        board.record("anna", 40, "walls")
+        board.record("tom", 50, "walls")
+        self.assertEqual(states.both_bests(board.find("anna")), "Wrap 0300 \u00b7 Walls 0040")
+        self.assertEqual(states.both_bests(board.find("tom")), "Wrap \u2014 \u00b7 Walls 0050")
+
     # -- the secret menu ----------------------------------------------------
     def open_secret(self, *players):
         for name, score in players:
@@ -591,7 +739,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.assertEqual(secret.message, "Renamed TOM to THOMAS")
         self.assertEqual(secret.menu.current, "THOMAS")
         saved = self.saved().find("thomas")
-        self.assertEqual((saved.best, saved.games), (370, 1))
+        self.assertEqual((saved.best("wrap"), saved.games("wrap")), (370, 1))
         self.assertIsNone(self.saved().find("tom"))
 
     def test_remove_a_player_asks_first(self):
@@ -662,7 +810,7 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.type_name("SAM")
         self.send(act(inp.CONFIRM, source="key"))
         again = self.session()
-        self.assertEqual(again.leaderboard.find("sam").best, 70)
+        self.assertEqual(again.leaderboard.find("sam").best("wrap"), 70)
 
 
 if __name__ == "__main__":

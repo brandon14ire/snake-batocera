@@ -145,8 +145,9 @@ class Perf:
 
 class App:
     def __init__(self, display, screen="start", crash_test=False, controls=None, store=None,
-                 sound=None, perf_interval=None):
+                 sound=None, perf_interval=None, debug_keys=False):
         self.display = display
+        self.debug_keys = debug_keys
         self.perf = Perf(perf_interval)
         self.lay = layout.Layout(*display.logical)
         self.text = theme.Text(theme.Fonts())
@@ -181,7 +182,16 @@ class App:
         # Letter keys type while a name is being entered (instead of WASD
         # steering, R restart, P pause).
         self.input.text_mode = getattr(self.session.state, "wants_text", False)
-        for action in self.input.process(event):
+        actions = self.input.process(event)
+        if self.debug_keys and event.type in (pygame.KEYDOWN, pygame.KEYUP):
+            log.info("Key %s: %s (key %d, scancode %s, mod 0x%04x, held %s) on %s -> %s",
+                     "down" if event.type == pygame.KEYDOWN else "up",
+                     pygame.key.name(event.key), event.key, getattr(event, "scancode", "?"),
+                     getattr(event, "mod", 0),
+                     sorted(k for k, v in self.input.modifiers.items() if v) or "none",
+                     type(self.session.state).__name__,
+                     [a.kind for a in actions] or "nothing")
+        for action in actions:
             self.dispatch(action)
 
     def dispatch(self, action):
@@ -294,6 +304,8 @@ def parse_args(argv):
     parser.add_argument("--info", action="store_true",
                         help="print versions, controllers, audio and paths, then exit "
                              "(no window; works over SSH)")
+    parser.add_argument("--debug-keys", action="store_true",
+                        help="log every key press and what it did (to snake.log)")
     parser.add_argument("--perf", action="store_true",
                         help="log frame statistics every %d seconds" % PERF_INTERVAL)
     # Ignore anything unexpected a launcher might append.
@@ -413,7 +425,7 @@ def main(argv=None):
         sound = audio.Audio(music=settings["music"])
         perf = PERF_INTERVAL if (args.perf or settings["perf_log"]) else None
         app = App(display, screen=args.screen, crash_test=args.crash_test, controls=controls,
-                  store=store, sound=sound, perf_interval=perf)
+                  store=store, sound=sound, perf_interval=perf, debug_keys=args.debug_keys)
         log.info("Leaderboard: %s, %d players", store.leaderboard_backend,
                  len(app.session.leaderboard.players))
         _install_signal_handlers(app)

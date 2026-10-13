@@ -1,7 +1,8 @@
 """Snake game rules. Pure Python with no pygame, so every rule is unit-testable.
 
-The board wraps at every edge (from the design), so the only way to die is
-running into your own body.
+By default the board wraps at every edge (from the design), so the only way
+to die is running into your own body. With wrap turned off (Settings), the
+edges are walls and running into one ends the game too.
 """
 
 import random
@@ -41,9 +42,10 @@ def speed_for(foods):
 
 class Game:
     def __init__(self, cols=config.BOARD_COLS, rows=config.BOARD_ROWS, rng=None,
-                 snake=None, direction=RIGHT, food=None):
+                 snake=None, direction=RIGHT, food=None, wrap=True):
         self.cols = cols
         self.rows = rows
+        self.wrap = wrap
         self.rng = rng or random.Random()
         if snake is None:
             hx, hy = cols // 4 + START_LENGTH - 1, rows // 2
@@ -101,7 +103,13 @@ class Game:
             self.direction = self.turns.popleft()
         hx, hy = self.head
         dx, dy = self.direction
-        new_head = ((hx + dx) % self.cols, (hy + dy) % self.rows)
+        x, y = hx + dx, hy + dy
+        if self.wrap:
+            x, y = x % self.cols, y % self.rows
+        elif not (0 <= x < self.cols and 0 <= y < self.rows):
+            self.over = True  # hit a wall; the board stays as it was
+            return [DIED]
+        new_head = (x, y)
         eating = new_head == self.food
 
         # The tail moves out of its cell this step unless the snake grows, so

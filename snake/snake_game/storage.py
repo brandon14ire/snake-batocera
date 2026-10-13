@@ -89,19 +89,25 @@ def write_json(path, data):
 
 
 class LeaderboardDB:
-    """The leaderboard in SQLite: one row per player.
+    """The leaderboard in SQLite: one row per player per game mode.
 
     Each save replaces the rows inside a single transaction, so a crash or
     power cut leaves either the old leaderboard or the new one, never a mix.
     A connection is opened per load or save (once per game), so no file is
     held open while playing.
+
+    Databases from before the two modes had a `players` table with one row
+    per player; it is converted on first open (those games were all played
+    with wrap on).
     """
 
-    SCHEMA = ("CREATE TABLE IF NOT EXISTS players ("
-              "name TEXT PRIMARY KEY, "
+    SCHEMA = ("CREATE TABLE IF NOT EXISTS scores ("
+              "name TEXT NOT NULL, "
+              "mode TEXT NOT NULL, "
               "best INTEGER NOT NULL DEFAULT 0, "
               "games INTEGER NOT NULL DEFAULT 0, "
-              "last_played REAL NOT NULL DEFAULT 0)")
+              "last_played REAL NOT NULL DEFAULT 0, "
+              "PRIMARY KEY (name, mode))")
 
     def __init__(self, path):
         self.path = path
@@ -111,23 +117,42 @@ class LeaderboardDB:
         con = sqlite3.connect(self.path, timeout=5)
         con.execute("PRAGMA synchronous = FULL")
         con.execute(self.SCHEMA)
+        self._upgrade(con)
         return con
+
+    def _upgrade(self, con):
+        old = con.execute("SELECT name FROM sqlite_master "
+                          "WHERE type = 'table' AND name = 'players'").fetchone()
+        if old is None:
+            return
+        columns = [row[1] for row in con.execute("PRAGMA table_info(players)")]
+        with con:  # one transaction: copied and dropped together
+            if "best" in columns:
+                con.execute("INSERT OR IGNORE INTO scores (name, mode, best, games, last_played) "
+                            "SELECT name, 'wrap', best, games, last_played FROM players")
+            con.execute("DROP TABLE players")
+        log.info("Converted %s to per-mode leaderboards (earlier scores are Wrap)", self.path)
 
     def load(self):
         """All players as the leaderboard's JSON shape (validated by the caller)."""
         with closing(self._connect()) as con:
-            rows = con.execute("SELECT name, best, games, last_played FROM players").fetchall()
-        return {"players": [{"name": n, "best": b, "games": g, "last_played": t}
-                            for n, b, g, t in rows]}
+            rows = con.execute(
+                "SELECT name, mode, best, games, last_played FROM scores").fetchall()
+        players = {}
+        for name, mode, best, games, last_played in rows:
+            p = players.setdefault(name, {"name": name, "last_played": 0.0, "modes": {}})
+            p["modes"][mode] = {"best": best, "games": games}
+            p["last_played"] = max(p["last_played"], last_played or 0.0)
+        return {"version": 2, "players": list(players.values())}
 
     def save(self, data):
-        rows = [(p["name"], int(p["best"]), int(p["games"]), float(p["last_played"]))
-                for p in data.get("players", [])]
+        rows = [(p["name"], mode, int(m["best"]), int(m["games"]), float(p["last_played"]))
+                for p in data.get("players", []) for mode, m in p.get("modes", {}).items()]
         with closing(self._connect()) as con:
             with con:  # one transaction: commit on success, roll back on error
-                con.execute("DELETE FROM players")
-                con.executemany("INSERT INTO players (name, best, games, last_played) "
-                                "VALUES (?, ?, ?, ?)", rows)
+                con.execute("DELETE FROM scores")
+                con.executemany("INSERT INTO scores (name, mode, best, games, last_played) "
+                                "VALUES (?, ?, ?, ?, ?)", rows)
 
 
 class Store:
@@ -147,17 +172,24 @@ class Store:
     def leaderboard_backend(self):
         return "sqlite" if self.db is not None else "json"
 
-    def load_best(self):
+    # highscore.json holds one best per game mode: "best" (wrap, the key it
+    # has always used) and "best_walls".
+    BEST_KEYS = {"wrap": "best", "walls": "best_walls"}
+
+    def load_best(self, mode="wrap"):
         raw = read_json(self.highscore_path, {})
-        best = raw.get("best") if isinstance(raw, dict) else None
+        best = raw.get(self.BEST_KEYS[mode]) if isinstance(raw, dict) else None
         if isinstance(best, int) and not isinstance(best, bool) and best >= 0:
             return min(best, MAX_SCORE)
-        if raw != {}:
+        if best is not None or not isinstance(raw, dict):
             log.warning("Ignoring invalid best score in %s", self.highscore_path)
         return 0
 
-    def save_best(self, best):
-        return write_json(self.highscore_path, {"best": int(min(max(best, 0), MAX_SCORE))})
+    def save_best(self, best, mode="wrap"):
+        raw = read_json(self.highscore_path, {})
+        raw = raw if isinstance(raw, dict) else {}
+        raw[self.BEST_KEYS[mode]] = int(min(max(best, 0), MAX_SCORE))
+        return write_json(self.highscore_path, raw)
 
     def load_leaderboard(self):
         """The raw leaderboard (validated by Leaderboard.from_json).
@@ -229,15 +261,15 @@ class MemoryStore:
     """A Store that keeps everything in memory (tests and screenshots)."""
 
     def __init__(self, best=0, settings=None, leaderboard=None):
-        self.best = best
+        self.bests = {"wrap": best, "walls": 0}
         self.settings = dict(settings or {})
         self.leaderboard = leaderboard or {}
 
-    def load_best(self):
-        return self.best
+    def load_best(self, mode="wrap"):
+        return self.bests[mode]
 
-    def save_best(self, best):
-        self.best = best
+    def save_best(self, best, mode="wrap"):
+        self.bests[mode] = best
         return True
 
     def load_leaderboard(self):

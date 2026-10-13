@@ -29,8 +29,10 @@ DEFAULT_SETTINGS = {
     # Fraction of the screen to leave empty on every edge for TVs that
     # overscan. 0.0 = use the full screen.
     "safe_margin": 0.0,
-    # Background music, toggled from the main menu.
+    # Background music, toggled in Settings.
     "music": True,
+    # Edges wrap around (the design's rule). Off: the edges are walls.
+    "wrap": True,
     # Log frame statistics every few seconds (to check speed on the device).
     "perf_log": False,
 }
@@ -62,7 +64,7 @@ def validate_settings(raw):
     margin = raw.get("safe_margin")
     if isinstance(margin, (int, float)) and not isinstance(margin, bool):
         settings["safe_margin"] = min(max(float(margin), 0.0), 0.1)
-    for key in ("music", "perf_log"):
+    for key in ("music", "wrap", "perf_log"):
         if isinstance(raw.get(key), bool):
             settings[key] = raw[key]
     return settings

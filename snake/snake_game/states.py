@@ -9,7 +9,7 @@ draw(surf, text, lay) paints the whole screen.
 from . import audio as audio_mod
 from . import config, rules, screens, storage, theme
 from . import input as inp
-from .leaderboard import MAX_NAME, Leaderboard, clean_name
+from .leaderboard import MAX_NAME, MODE_LABELS, MODES, Leaderboard, clean_name, mode_for
 
 FLASH_SECONDS = 0.25      # score cell flash after eating
 DEATH_HOLD_SECONDS = 0.9  # the frozen board blinks before the game-over poster
@@ -27,16 +27,32 @@ class Session:
         if getattr(self.store, "import_pending", False):
             # An older leaderboard.json: move it into the database right away.
             self.store.save_leaderboard(self.leaderboard.to_json())
-        self.saved_best = self.store.load_best()
-        # The overall best also counts the leaderboard, so the two never disagree.
-        top = max([p.best for p in self.leaderboard.players] + [self.saved_best])
-        self.best = top
+        # One best score per game mode. It also counts the leaderboard, so the
+        # two never disagree.
+        self.saved_bests = {m: self.store.load_best(m) for m in MODES}
+        self.bests = {m: max(self.saved_bests[m], self.leaderboard.top(m)) for m in MODES}
         settings = config.validate_settings(self.store.load_settings())
         self.audio = audio if audio is not None else audio_mod.SilentAudio(settings["music"])
         self.audio.set_music(settings["music"])
+        self.wrap = settings["wrap"]  # edges wrap around (off: walls)
         self._pad_count = pad_count
         self.rng_factory = rng_factory
         self.last_source = "pad"  # which kind of device the player last used
+
+    @property
+    def mode(self):
+        """The game mode the settings select: "wrap" or "walls". Settings are
+        only reachable from the main menu, so it can't change mid-game."""
+        return mode_for(self.wrap)
+
+    @property
+    def best(self):
+        """The best score in the current mode."""
+        return self.bests[self.mode]
+
+    @best.setter
+    def best(self, value):
+        self.bests[self.mode] = value
 
     # -- devices and hints ---------------------------------------------------
     @property
@@ -72,6 +88,9 @@ class Session:
     def entry_hints(self):
         return screens.ENTRY_PAD_HINTS if self.show_pad_hints else screens.ENTRY_KEY_HINTS
 
+    def settings_hints(self):
+        return screens.SETTINGS_PAD_HINTS if self.show_pad_hints else screens.SETTINGS_KEY_HINTS
+
     def secret_hints(self):
         return screens.SECRET_PAD_HINTS if self.show_pad_hints else screens.SECRET_KEY_HINTS
 
@@ -91,9 +110,9 @@ class Session:
         self.audio.set_music(on)
         self.store.save_setting("music", on)
 
-    def record_player(self, name, score):
+    def record_player(self, name, score, mode=None):
         """Put a finished game on the leaderboard under `name` and save it."""
-        result = self.leaderboard.record(name, score)
+        result = self.leaderboard.record(name, score, mode or self.mode)
         if result is not None:
             self.save_leaderboard()
         return result
@@ -101,12 +120,18 @@ class Session:
     def save_leaderboard(self):
         self.store.save_leaderboard(self.leaderboard.to_json())
 
+    def toggle_wrap(self):
+        """Takes effect from the next game."""
+        self.wrap = not self.wrap
+        self.store.save_setting("wrap", self.wrap)
+
     def commit_best(self):
         """Save the best score if it went up. Called on every state change and
         on quit, so a new best survives even an abandoned game."""
-        if self.best > self.saved_best:
-            self.store.save_best(self.best)
-            self.saved_best = self.best
+        for m in MODES:
+            if self.bests[m] > self.saved_bests[m]:
+                self.store.save_best(self.bests[m], m)
+                self.saved_bests[m] = self.bests[m]
 
     # -- state changes -------------------------------------------------------
     def switch(self, state):
@@ -153,12 +178,11 @@ class Menu:
 class MenuState:
     def __init__(self, session):
         self.session = session
-        self.menu = Menu(["start", "leaderboard", "music", "exit"], audio=session.audio)
+        self.menu = Menu(["start", "leaderboard", "settings", "exit"], audio=session.audio)
 
     def labels(self):
-        music = "Music: On" if self.session.music else "Music: Off"
         exit_label = "Exit to Batocera" if config.on_batocera() else "Quit"
-        return {"start": "Start game", "leaderboard": "Leaderboard", "music": music,
+        return {"start": "Start game", "leaderboard": "Leaderboard", "settings": "Settings",
                 "exit": exit_label}
 
     def handle(self, action):
@@ -181,8 +205,8 @@ class MenuState:
             self.session.new_game()
         elif item == "leaderboard":
             self.session.switch(LeaderboardState(self.session))
-        elif item == "music":
-            self.session.toggle_music()
+        elif item == "settings":
+            self.session.switch(SettingsState(self.session))
         elif item == "exit":
             self.session.quit()
         return True
@@ -192,13 +216,73 @@ class MenuState:
 
     def draw(self, surf, text, lay):
         screens.draw_start(surf, text, lay, best=self.session.best, hints=self.session.hints(),
-                           menu=self.menu.buttons(self.labels()))
+                           menu=self.menu.buttons(self.labels()),
+                           blurb=screens.BLURB if self.session.wrap else screens.BLURB_WALLS,
+                           best_label="Best" if self.session.wrap else "Walls best")
+
+
+class SettingsState:
+    """Settings from the main menu: edge wrap and music. A (or left/right)
+    flips the focused option; changes are saved straight away."""
+
+    BACK = "__back__"
+    DESCRIPTIONS = {
+        "wrap": ("On: leave one side of the board and come back in on the opposite side. "
+                 "Off: the edges are walls, and hitting one ends the game. "
+                 "Each has its own leaderboard and best score. Applies from the next game."),
+        "music": "Background music in the menus and during play.",
+        BACK: "Back to the main menu.",
+    }
+
+    def __init__(self, session):
+        self.session = session
+        self.menu = Menu(["wrap", "music", self.BACK], audio=session.audio)
+
+    def options(self):
+        on = lambda flag: "On" if flag else "Off"  # noqa: E731
+        return [("Edge wrap", on(self.session.wrap)), ("Music", on(self.session.music))]
+
+    def toggle(self, item):
+        if item == "wrap":
+            self.session.toggle_wrap()
+        elif item == "music":
+            self.session.toggle_music()
+        self.session.audio.play("select")
+        return True
+
+    def handle(self, action):
+        k = action.kind
+        item = self.menu.current
+        if k == inp.MOVE:
+            if action.vec and action.vec[0] and not action.vec[1]:
+                # Left/right flips the focused option, like a switch.
+                return self.toggle(item) if item != self.BACK and not action.repeat else False
+            return self.menu.move(action)
+        if k in (inp.CONFIRM, inp.PAUSE):
+            if item == self.BACK:
+                self.session.audio.play("select")
+                self.session.to_menu()
+                return True
+            return self.toggle(item)
+        if k == inp.BACK:
+            self.session.to_menu()
+            return True
+        return k in (inp.PAD_ADDED, inp.PAD_REMOVED)
+
+    def update(self, dt):
+        return False
+
+    def draw(self, surf, text, lay):
+        screens.draw_settings(surf, text, lay, self.session.best, self.options(),
+                              [("Back", True)], self.menu.focus, self.session.settings_hints(),
+                              self.DESCRIPTIONS[self.menu.current])
 
 
 class PlayState:
     def __init__(self, session, rng=None):
         self.session = session
-        self.game = rules.Game(rng=rng)
+        self.game = rules.Game(rng=rng, wrap=session.wrap)
+        self.mode = session.mode
         self.best_before = session.best
         self.flash = {}            # header cell -> seconds left
         self._shown_second = -1
@@ -254,14 +338,16 @@ class PlayState:
         self._shown_second = second
         return changed
 
-    def draw(self, surf, text, lay, head=theme.ACCENT, footer=screens.WRAP_HINT, hint=None,
+    def draw(self, surf, text, lay, head=theme.ACCENT, footer=None, hint=None,
              show_board=True):
         g = self.game
+        if footer is None:
+            footer = screens.WRAP_HINT if g.wrap else screens.WALL_HINT
         screens.draw_play(surf, text, lay, path=list(g.snake), food=g.food, score=g.score,
                           best=self.session.best, seconds=g.elapsed,
                           pause_hint=self.session.pause_hint() if hint is None else hint,
                           footer=footer, flash=tuple(self.flash), head=head,
-                          show_board=show_board)
+                          show_board=show_board, walls=not g.wrap)
 
 
 class PauseState:
@@ -397,7 +483,7 @@ class GameOverState:
         then show the poster."""
         self.asked = True
         if name:
-            self.result = self.session.record_player(name, self.play.game.score)
+            self.result = self.session.record_player(name, self.play.game.score, self.play.mode)
         self.reveal()
         self.session.switch(self)
 
@@ -431,7 +517,8 @@ class GameOverState:
             if self.personal_best:
                 scores = [("New best", fmt(g.score)), ("Previous best", fmt(r.previous_best))]
             else:
-                scores = [("Score", fmt(g.score)), ("Personal best", fmt(r.player.best))]
+                scores = [("Score", fmt(g.score)),
+                          ("Personal best", fmt(r.player.best(r.mode)))]
             rank = ("Rank of %d" % r.total, "#%d" % r.rank)
             return scores + [rank, ("Time", screens.fmt_time(g.elapsed))], \
                 (0 if emphasis else None)
@@ -454,6 +541,7 @@ class GameOverState:
             title, kicker = "Board cleared", "Every cell filled"
         else:
             title, kicker = "Game over", "Round over"
+        kicker += " \u00b7 " + MODE_LABELS[self.play.mode]
         if self.result is not None:
             kicker += " \u00b7 " + self.result.player.name
         stats, best_cell = self.stats()
@@ -478,8 +566,13 @@ class PlayerSelectState:
     ACTIONS = [("+ New player", False), ("Don\u2019t save", True)]
 
     def player_rows(self):
-        board = self.session.leaderboard
-        return [(name, board.find(name).best) for name in self.players]
+        """Each name with their best in the mode just played ("—" if none)."""
+        mode = self.over.play.mode
+        rows = []
+        for name in self.players:
+            p = self.session.leaderboard.find(name)
+            rows.append((name, p.best(mode) if p.played(mode) else "\u2014"))
+        return rows
 
     def handle(self, action):
         k = action.kind
@@ -633,25 +726,35 @@ class NameEntryState:
 
 
 class LeaderboardState:
-    """Every player, ranked by best score. Up/down scrolls; A, B, Enter or
-    Esc go back to the main menu."""
+    """One mode's board at a time (Wrap or Walls, starting on the mode set in
+    Settings). Left/right switches board; up/down scrolls; A, B, Enter or Esc
+    go back to the main menu."""
 
     def __init__(self, session):
         self.session = session
+        self.mode = session.mode
         self.offset = 0
         self.visible = 1
 
     def rows(self):
         board = self.session.leaderboard
-        return [(i + 1, p.name, p.best, p.games) for i, p in enumerate(board.ranked())]
+        return [(i + 1, p.name, p.best(self.mode), p.games(self.mode))
+                for i, p in enumerate(board.ranked(self.mode))]
 
     def handle(self, action):
         k = action.kind
         if k == inp.MOVE:
-            dy = action.vec[1] if action.vec else 0
+            dx, dy = action.vec if action.vec else (0, 0)
+            if dx and not dy:
+                if action.repeat:
+                    return False
+                self.mode = MODES[(MODES.index(self.mode) + 1) % len(MODES)]
+                self.offset = 0
+                self.session.audio.play("turn")
+                return True
             if not dy:
                 return False
-            limit = max(0, len(self.session.leaderboard.players) - self.visible)
+            limit = max(0, len(self.rows()) - self.visible)
             new = max(0, min(self.offset + (1 if dy > 0 else -1), limit))
             changed = new != self.offset
             self.offset = new
@@ -671,9 +774,13 @@ class LeaderboardState:
         return False
 
     def draw(self, surf, text, lay):
+        label = MODE_LABELS[self.mode]
         self.offset, self.visible = screens.draw_leaderboard(
-            surf, text, lay, self.session.best, self.rows(), self.offset,
-            self.session.board_hints())
+            surf, text, lay, self.session.bests[self.mode], self.rows(), self.offset,
+            self.session.board_hints(),
+            modes=[(MODE_LABELS[m], m == self.mode) for m in MODES],
+            empty="No %s scores yet. Play with edge wrap %s to add one." % (
+                label.lower(), "on" if self.mode == "wrap" else "off"))
 
 
 class SecretMenuState:
@@ -693,7 +800,7 @@ class SecretMenuState:
 
     def refresh(self, focus=None, message=""):
         """Re-read the players after a change, keeping the focus on `focus`."""
-        self.players = [p.name for p in self.session.leaderboard.ranked()]
+        self.players = sorted(p.name for p in self.session.leaderboard.players)
         self.menu = Menu(self.players + [self.BACK], audio=self.session.audio)
         if focus in self.players:
             self.menu.focus = self.players.index(focus)
@@ -721,7 +828,7 @@ class SecretMenuState:
 
     def draw(self, surf, text, lay):
         board = self.session.leaderboard
-        rows = [(name, board.find(name).best) for name in self.players]
+        rows = [(name, both_bests(board.find(name))) for name in self.players]
         self.offset, _visible = screens.draw_secret_menu(
             surf, text, lay, rows, self.ACTIONS, self.menu.focus, self.offset,
             self.session.secret_hints(), self.message)
@@ -778,10 +885,17 @@ class PlayerOptionsState:
 
     def draw(self, surf, text, lay):
         self.secret.draw(surf, text, lay)
-        player = self.session.leaderboard.find(self.name)
-        rank = self.session.leaderboard.rank(player)
-        lines = ["Best %s \u00b7 %d game%s \u00b7 rank #%d" % (
-            screens.fmt_score(player.best), player.games, "" if player.games == 1 else "s", rank)]
+        board = self.session.leaderboard
+        player = board.find(self.name)
+        lines = []
+        for mode in MODES:
+            if player.played(mode):
+                games = player.games(mode)
+                lines.append("%s: best %s \u00b7 %d game%s \u00b7 rank #%d" % (
+                    MODE_LABELS[mode], screens.fmt_score(player.best(mode)), games,
+                    "" if games == 1 else "s", board.rank(player, mode)))
+            else:
+                lines.append("%s: not played" % MODE_LABELS[mode])
         screens.draw_dialog(surf, text, lay, self.name, lines, self.menu.buttons(self.LABELS),
                             kicker="Secret menu")
 
@@ -820,9 +934,15 @@ class ConfirmRemoveState:
     def draw(self, surf, text, lay):
         self.secret.draw(surf, text, lay)
         player = self.session.leaderboard.find(self.name)
-        games = player.games if player else 0
-        lines = ["Their best score and %d game%s will be deleted." % (
+        games = player.total_games if player else 0
+        lines = ["Their scores on both leaderboards (%d game%s) will be deleted." % (
                      games, "" if games == 1 else "s"),
                  "This can\u2019t be undone."]
         screens.draw_dialog(surf, text, lay, "Remove %s?" % self.name, lines,
                             self.menu.buttons(self.LABELS), kicker="Secret menu")
+
+
+def both_bests(player):
+    """ "Wrap 0480 \u00b7 Walls \u2014": a player's best on each board (secret menu)."""
+    return " \u00b7 ".join("%s %s" % (MODE_LABELS[m], screens.fmt_score(player.best(m))
+                                     if player.played(m) else "\u2014") for m in MODES)

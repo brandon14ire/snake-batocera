@@ -120,24 +120,34 @@ class Driver:
 
     @staticmethod
     def steer(g):
-        """Greedy toward food on the wrapping board, avoiding the body."""
+        """Greedy toward food, avoiding the body (and the walls when wrap is off)."""
         hx, hy = g.head
         heading = g.turns[-1] if g.turns else g.direction
         wanted = []
         if g.food:
             fx, fy = g.food
-            dx, dy = (fx - hx) % g.cols, (fy - hy) % g.rows
-            if dx:
-                wanted.append(RIGHT if dx <= g.cols // 2 else LEFT)
-            if dy:
-                wanted.append(DOWN if dy <= g.rows // 2 else UP)
+            if g.wrap:
+                dx, dy = (fx - hx) % g.cols, (fy - hy) % g.rows
+                if dx:
+                    wanted.append(RIGHT if dx <= g.cols // 2 else LEFT)
+                if dy:
+                    wanted.append(DOWN if dy <= g.rows // 2 else UP)
+            else:
+                if fx != hx:
+                    wanted.append(RIGHT if fx > hx else LEFT)
+                if fy != hy:
+                    wanted.append(DOWN if fy > hy else UP)
         wanted += [heading] + list(rules.DIRECTIONS)
         body = set(list(g.snake)[:-1])
         for d in wanted:
             if d == rules.opposite(heading):
                 continue
-            nxt = ((hx + d[0]) % g.cols, (hy + d[1]) % g.rows)
-            if nxt not in body:
+            nx, ny = hx + d[0], hy + d[1]
+            if g.wrap:
+                nx, ny = nx % g.cols, ny % g.rows
+            elif not (0 <= nx < g.cols and 0 <= ny < g.rows):
+                continue
+            if (nx, ny) not in body:
                 return None if d == heading else d
         return None
 
@@ -170,7 +180,8 @@ class SmokeTest(unittest.TestCase):
         for _ in range(20000):  # about 5.5 minutes of game time
             driver.frame()
         expected = {"MenuState", "PlayState", "PauseState", "PauseState:disconnected",
-                    "GameOverState", "PlayerSelectState", "NameEntryState", "LeaderboardState"}
+                    "GameOverState", "PlayerSelectState", "NameEntryState", "LeaderboardState",
+                    "SettingsState"}
         self.assertTrue(expected <= driver.visited, driver.visited)
         self.assertGreater(driver.games, 3)
         self.assertGreater(driver.deaths, 5)

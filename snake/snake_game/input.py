@@ -54,7 +54,13 @@ SDL_DPAD = {11: (0, -1), 12: (0, 1), 13: (-1, 0), 14: (1, 0)}
 SDL_AXIS_LEFTX, SDL_AXIS_LEFTY = 0, 1
 
 _EV = {name: getattr(pygame, name, None) for name in (
-    "CONTROLLERBUTTONDOWN", "CONTROLLERBUTTONUP", "CONTROLLERAXISMOTION")}
+    "CONTROLLERBUTTONDOWN", "CONTROLLERBUTTONUP", "CONTROLLERAXISMOTION", "WINDOWFOCUSLOST")}
+
+# Modifier keys, tracked from their own key presses: some desktops (seen on
+# KDE Wayland through XWayland) don't report them in the letter key's `mod`.
+MODIFIER_KEYS = {pygame.K_LCTRL: "ctrl", pygame.K_RCTRL: "ctrl",
+                 pygame.K_LSHIFT: "shift", pygame.K_RSHIFT: "shift"}
+SCANCODE_A = 4  # SDL_SCANCODE_A: the A key's position, whatever the layout
 
 KEY_MOVES = {
     pygame.K_UP: (0, -1), pygame.K_w: (0, -1),
@@ -246,6 +252,7 @@ class InputManager:
         self.ignore_keyboard_with_pad = policy == "ignore"
         self.pads = {}
         self.text_mode = False     # set by the app while a name is being typed
+        self.modifiers = {}        # "ctrl"/"shift" -> set of physical keys held
         self._held = None          # (source key, vec, source, next repeat time)
         self._last = {}            # (kind, vec) -> time, for de-duplication
         self._sdl = None
@@ -324,9 +331,15 @@ class InputManager:
         out = []
         t = event.type
         if t == pygame.KEYDOWN:
+            if event.key in MODIFIER_KEYS:
+                self.modifiers.setdefault(MODIFIER_KEYS[event.key], set()).add(event.key)
             self._key_down(event, out)
         elif t == pygame.KEYUP:
+            if event.key in MODIFIER_KEYS:
+                self.modifiers.get(MODIFIER_KEYS[event.key], set()).discard(event.key)
             self._release(("key", event.key))
+        elif t == _EV["WINDOWFOCUSLOST"] and t is not None:
+            self.modifiers.clear()  # their key-up events go to another window
         elif t == pygame.JOYDEVICEADDED:
             if self._open(event.device_index):
                 out.append(Action(PAD_ADDED, source="pad", pads=self.pad_count))
@@ -381,9 +394,19 @@ class InputManager:
         if self._held is not None and self._held[0] == key:
             self._held = None
 
-    def _key_down(self, event, out):
+    def held_modifier(self, name, mod):
+        flag = pygame.KMOD_CTRL if name == "ctrl" else pygame.KMOD_SHIFT
+        return bool(mod & flag) or bool(self.modifiers.get(name))
+
+    def is_secret_key(self, event):
+        """Ctrl+Shift+A, from the event's own modifier flags or the
+        modifier keys seen held; A by key or by position."""
         mod = getattr(event, "mod", 0)
-        if event.key == pygame.K_a and mod & pygame.KMOD_CTRL and mod & pygame.KMOD_SHIFT:
+        a = event.key == pygame.K_a or getattr(event, "scancode", None) == SCANCODE_A
+        return a and self.held_modifier("ctrl", mod) and self.held_modifier("shift", mod)
+
+    def _key_down(self, event, out):
+        if self.is_secret_key(event):
             out.append(Action(SECRET, source="key"))  # Ctrl+Shift+A
             return
         if self.pads and self.ignore_keyboard_with_pad and event.key != pygame.K_ESCAPE:

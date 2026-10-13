@@ -1,9 +1,14 @@
-"""The leaderboard: a list of named players, each with a personal best.
+"""The leaderboard: named players, each with a personal best per game mode.
 
 Pure Python (no pygame). Each name appears once: finishing a game adds the
 score to an existing player rather than adding a new row, so the board can't
 fill up with repeats. Names are compared case-insensitively and stored in
 upper case, arcade style.
+
+There are two boards, one per mode: "wrap" (edges wrap around, the original
+rule) and "walls" (Settings → Edge wrap off). A player keeps one name across
+both, with a separate best score and game count in each; a mode's board
+lists only the players who have played that mode.
 """
 
 import time
@@ -12,6 +17,14 @@ MAX_NAME = 10
 MAX_PLAYERS = 100
 MAX_SCORE = 9999
 NAME_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -."
+
+WRAP, WALLS = "wrap", "walls"
+MODES = (WRAP, WALLS)
+MODE_LABELS = {WRAP: "Wrap", WALLS: "Walls"}
+
+
+def mode_for(wrap):
+    return WRAP if wrap else WALLS
 
 
 def clean_name(raw):
@@ -28,29 +41,43 @@ def clean_name(raw):
 
 
 class Player:
-    __slots__ = ("name", "best", "games", "last_played")
+    __slots__ = ("name", "scores", "last_played")
 
-    def __init__(self, name, best=0, games=0, last_played=0.0):
+    def __init__(self, name, scores=None, last_played=0.0):
         self.name = name
-        self.best = best
-        self.games = games
+        self.scores = scores or {}       # mode -> [best, games]
         self.last_played = last_played
 
+    def best(self, mode):
+        return self.scores.get(mode, (0, 0))[0]
+
+    def games(self, mode):
+        return self.scores.get(mode, (0, 0))[1]
+
+    @property
+    def total_games(self):
+        return sum(games for _best, games in self.scores.values())
+
+    def played(self, mode):
+        return self.games(mode) > 0
+
     def to_json(self):
-        return {"name": self.name, "best": self.best, "games": self.games,
-                "last_played": self.last_played}
+        return {"name": self.name, "last_played": self.last_played,
+                "modes": {mode: {"best": best, "games": games}
+                          for mode, (best, games) in sorted(self.scores.items())}}
 
 
 class Result:
     """What recording a game did, for the results screen."""
-    __slots__ = ("player", "previous_best", "personal_best", "rank", "total")
+    __slots__ = ("player", "mode", "previous_best", "personal_best", "rank", "total")
 
-    def __init__(self, player, previous_best, personal_best, rank, total):
+    def __init__(self, player, mode, previous_best, personal_best, rank, total):
         self.player = player
+        self.mode = mode
         self.previous_best = previous_best
         self.personal_best = personal_best   # this game beat the player's old best
-        self.rank = rank                     # 1-based position by best score
-        self.total = total
+        self.rank = rank                     # 1-based position on this mode's board
+        self.total = total                   # players on this mode's board
 
 
 class Leaderboard:
@@ -61,7 +88,10 @@ class Leaderboard:
     # -- loading and saving --------------------------------------------------
     @classmethod
     def from_json(cls, raw, clock=time.time):
-        """Build from parsed JSON, skipping anything malformed or duplicated."""
+        """Build from parsed JSON, skipping anything malformed or duplicated.
+
+        Reads both formats: entries with "modes" (per-mode scores), and the
+        older single "best"/"games" pair, which was always the wrap mode."""
         board = cls(clock=clock)
         entries = raw.get("players") if isinstance(raw, dict) else None
         if not isinstance(entries, list):
@@ -74,14 +104,24 @@ class Leaderboard:
             if not name or name in seen:
                 continue
             seen.add(name)
-            board.players.append(Player(name, _count(entry.get("best"), MAX_SCORE),
-                                        _count(entry.get("games"), 10 ** 9),
-                                        _time(entry.get("last_played"))))
+            scores = {}
+            modes = entry.get("modes")
+            if isinstance(modes, dict):
+                for mode in MODES:
+                    m = modes.get(mode)
+                    if isinstance(m, dict):
+                        scores[mode] = [_count(m.get("best"), MAX_SCORE),
+                                        _count(m.get("games"), 10 ** 9)]
+            elif "best" in entry or "games" in entry:
+                scores[WRAP] = [_count(entry.get("best"), MAX_SCORE),
+                                _count(entry.get("games"), 10 ** 9)]
+            board.players.append(Player(name, scores, _time(entry.get("last_played"))))
         board._trim()
         return board
 
     def to_json(self):
-        return {"players": [p.to_json() for p in self.ranked()]}
+        return {"version": 2,
+                "players": [p.to_json() for p in sorted(self.players, key=lambda p: p.name)]}
 
     # -- queries -------------------------------------------------------------
     def find(self, name):
@@ -91,17 +131,21 @@ class Leaderboard:
                 return p
         return None
 
-    def ranked(self):
-        """Best score first; ties go to whoever got there first (fewer games),
-        then alphabetical so the order is stable."""
-        return sorted(self.players, key=lambda p: (-p.best, p.games, p.name))
+    def ranked(self, mode=WRAP):
+        """This mode's board: players who have played it, best score first;
+        ties go to whoever got there in fewer games, then alphabetical."""
+        return sorted((p for p in self.players if p.played(mode)),
+                      key=lambda p: (-p.best(mode), p.games(mode), p.name))
 
     def recent(self):
-        """Most recently played first: the order of the "Who played?" list."""
+        """Most recently played first (any mode): the "Who played?" order."""
         return sorted(self.players, key=lambda p: (-p.last_played, p.name))
 
-    def rank(self, player):
-        return self.ranked().index(player) + 1
+    def rank(self, player, mode=WRAP):
+        return self.ranked(mode).index(player) + 1
+
+    def top(self, mode=WRAP):
+        return max([p.best(mode) for p in self.players] + [0])
 
     # -- changes -------------------------------------------------------------
     def add(self, name):
@@ -116,23 +160,22 @@ class Leaderboard:
             self._trim(keep=player)
         return player
 
-    def record(self, name, score):
-        """Add a finished game for `name`. Returns a Result, or None if the
-        name is empty."""
+    def record(self, name, score, mode=WRAP):
+        """Add a finished game in `mode` for `name`. Returns a Result, or None
+        if the name is empty."""
         player = self.add(name)
         if player is None:
             return None
         score = _count(score, MAX_SCORE)
-        previous = player.best
-        player.games += 1
+        best, games = player.scores.get(mode, (0, 0))
+        beat = score > best
+        player.scores[mode] = [max(best, score), games + 1]
         player.last_played = self.clock()
-        beat = score > previous
-        if beat:
-            player.best = score
-        return Result(player, previous, beat, self.rank(player), len(self.players))
+        return Result(player, mode, best, beat, self.rank(player, mode),
+                      len(self.ranked(mode)))
 
     def remove(self, name):
-        """Delete a player. Returns True if they were there."""
+        """Delete a player (from both boards). Returns True if they were there."""
         player = self.find(name)
         if player is None:
             return False

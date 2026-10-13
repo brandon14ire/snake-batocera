@@ -156,10 +156,12 @@ used and a warning is written to the log.
   little faster (0.2 cells a second more), up to 15 after 55 foods. Each food
   scores 10 points and makes the snake one cell longer; the score flashes red
   when it goes up.
-- The edges wrap: leaving one side brings you in on the opposite side. Red
-  marks outside the board show where the snake is crossing.
-- The only way to die is running into your own body. Moving into the cell your
-  tail is leaving is allowed.
+- By default the edges wrap: leaving one side brings you in on the opposite
+  side, and red marks outside the board show where the snake is crossing. The
+  only way to die is running into your own body.
+- With **Edge wrap** turned off in Settings, the edges are walls: the board
+  gets a heavier border, and running into an edge ends the game too.
+- Moving into the cell your tail is leaving is allowed.
 - Up to two turns can be queued between moves, and a turn back the way you came
   is ignored. Quick presses can never reverse the snake into itself.
 - When the game ends, the board freezes as it was before the fatal move and
@@ -171,13 +173,20 @@ used and a warning is written to the log.
   new best is marked in ink on the results screen, and the Best cell flashes at
   the moment you pass your old best.
 - Sound effects play for turning, eating, menus, game over and a new best.
-  Background music can be switched on or off from the main menu; the choice is
+  Background music can be switched on or off in Settings; the choice is
   remembered. If there is no audio device, the game runs silently.
 
 ## Leaderboard
 
 The game keeps a list of everyone who has played, each with their own best
 score, rather than a list of every game (so it can't fill up with repeats).
+
+There are **two leaderboards**, one per mode: **Wrap** (edges wrap, the
+default) and **Walls** (Settings → Edge wrap off). A player keeps one name
+across both, with a separate best score and game count on each; a board only
+lists players who have played that mode. A game's score always goes on the
+board for the mode it was played in. The best score in the header is per mode
+too ("Walls best" on the start screen when walls are on).
 
 - **After a game that scored something**, the game asks **Who played?** It
   lists the saved names, most recent first, with the last player already
@@ -191,9 +200,13 @@ score, rather than a list of every game (so it can't fill up with repeats).
   a name that's already saved, in any capitals, uses that player.
 - **The results screen** then shows the player's name, their personal best,
   their rank and the time. Beating your own earlier best is marked in ink.
-- **Main menu → Leaderboard** lists every player ranked by best score, with
-  how many games they've saved. Scroll with up and down; any of A, B, Enter or
-  Esc goes back.
+- **Main menu → Leaderboard** shows one board at a time, starting with the
+  mode currently set in Settings: every player on it ranked by best score,
+  with how many games they've played in that mode. **Left/right** switches
+  between Wrap and Walls; up and down scroll; any of A, B, Enter or Esc goes
+  back.
+- On **Who played?**, each name shows its best in the mode just played ("—"
+  if they haven't played it yet).
 
 ### Secret menu: rename or remove players
 
@@ -201,7 +214,9 @@ On the **Leaderboard** screen, **hold L and R together for 2 seconds** on the
 controller, or press **Ctrl+Shift+A** on a keyboard. Nothing on screen hints
 that it exists.
 
-- It lists every player. Choose one for **Rename**, **Remove** or **Cancel**.
+- It lists every player with their best on each board. Choose one for
+  **Rename**, **Remove** or **Cancel**; both apply to the player on both
+  boards.
 - **Rename** opens the keyboard with the current name filled in. The player's
   best score and games are kept. A name another player already has is
   refused, so two players can't end up with the same name.
@@ -230,21 +245,35 @@ dropped.
   and a new, empty leaderboard is started; the game never stops because of it.
 - To start the leaderboard again, delete `leaderboard.db` while the game isn't
   running. To look inside it or remove one player, any SQLite tool works, for
-  example `sqlite3 leaderboard.db "DELETE FROM players WHERE name = 'TOM'"`.
+  example `sqlite3 leaderboard.db "DELETE FROM scores WHERE name = 'TOM'"`.
+- Leaderboards from before the Wrap/Walls split are converted automatically
+  the first time the game starts; their scores go on the Wrap board, since
+  that was the only mode then.
 ## Settings
 
-The game reads an optional `settings.json` from its save folder:
+**Main menu → Settings** has two switches. Move to one and press A (or Enter),
+or push left/right, to flip it. Changes are saved straight away.
+
+| Setting | On | Off |
+|---|---|---|
+| Edge wrap | Leaving one side brings you back on the opposite side (the original rule) | The edges are walls; hitting one ends the game. Applies from the next game |
+| Music | Background music plays | Silence (sound effects still play) |
+
+Both are stored, with the options below, in `settings.json` in the save
+folder. The file can also be edited by hand:
 
 ```json
-{ "render_height": 1080, "safe_margin": 0.0, "music": true, "perf_log": false }
+{ "render_height": 1080, "safe_margin": 0.0, "music": true, "wrap": true, "perf_log": false }
 ```
 
 - `render_height`: `1080` (default) or `720`. The game draws at this height and
   the GPU scales it to the TV. Use 720 if the game is slow on a Raspberry Pi.
 - `safe_margin`: from 0 to 0.1. This is the fraction of the screen left empty
   on each edge, for TVs that crop the picture (overscan).
-- `music`: `true` or `false`. The main-menu Music toggle writes this; other
+- `music`: `true` or `false`. The Music switch in Settings writes this; other
   keys in the file are kept.
+- `wrap`: `true` (default) or `false`. The Edge wrap switch in Settings writes
+  this.
 - `perf_log`: `true` logs frame statistics to `snake.log` every 10 seconds,
   for checking speed on the device. A summary for the whole session is always
   logged at exit, for example:
@@ -260,8 +289,8 @@ The game reads an optional `settings.json` from its save folder:
 
 | File | Contents |
 |---|---|
-| `highscore.json` | `{"best": 480}`, the overall best (also shown in the header) |
-| `leaderboard.db` | the leaderboard: an SQLite database with a `players` table (name, best, games, last_played) |
+| `highscore.json` | the best score in each mode: `{"best": 480, "best_walls": 120}` (`best` is wrap) |
+| `leaderboard.db` | the leaderboards: an SQLite database with a `scores` table, one row per player per mode (name, mode, best, games, last_played) |
 | `leaderboard.json` | only used if SQLite isn't available (see Leaderboard) |
 | `settings.json` | the settings above |
 | `snake.log` | log of the last launch (overwritten each time) |
@@ -293,6 +322,7 @@ python /userdata/roms/pygame/snake/snake.pygame --info
 | Each press counts twice | Check `"keyboard_with_pad"` in `controls.json` is `"auto"` or `"ignore"`. |
 | No sound | Check the `Audio` line in `snake.log` and Batocera's audio output setting. The game plays silently if audio fails. |
 | Can't get out of the game | Hotkey+Start, or hold Select+Start for half a second. |
+| A key or shortcut does nothing | Run with `--debug-keys`, press it, and read `snake.log`: each press is listed with what the game saw and did. |
 
 ## Development
 
@@ -314,6 +344,7 @@ python3 -m venv .venv
 | `--screen start\|play` | Open on the main menu (default), or `play` to start a game straight away |
 | `--info` | Print diagnostics and exit (no window) |
 | `--perf` | Log frame statistics every 10 seconds |
+| `--debug-keys` | Log every key press, its modifiers and what it did, to `snake.log` |
 | `--crash-test` | Raise an error after the first frame to check the crash screen |
 
 If the window never appears on a Linux Wayland desktop, try forcing SDL's

@@ -417,6 +417,34 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(kinds(mgr.process(ev(pygame.KEYDOWN, key=pygame.K_a,
                                               mod=pygame.KMOD_LSHIFT))), [(inp.MOVE, LEFT)])
 
+    def test_ctrl_shift_a_without_mod_flags(self):
+        """Some desktops send the A key with no modifier flags even while Ctrl
+        and Shift are held: the held modifier keys are tracked instead."""
+        mgr = self.make(pad=False)
+        down = lambda k: mgr.process(ev(pygame.KEYDOWN, key=k, mod=0, scancode=0))  # noqa: E731
+        up = lambda k: mgr.process(ev(pygame.KEYUP, key=k, mod=0))  # noqa: E731
+        down(pygame.K_RCTRL)
+        down(pygame.K_LSHIFT)
+        self.assertEqual(kinds(down(pygame.K_a)), [(inp.SECRET, None)])
+        up(pygame.K_LSHIFT)
+        self.wait(100)
+        self.assertEqual(kinds(down(pygame.K_a)), [(inp.MOVE, LEFT)])  # Ctrl+A is just A
+        up(pygame.K_RCTRL)
+
+    def test_ctrl_shift_a_by_key_position(self):
+        mgr = self.make(pad=False)
+        both = pygame.KMOD_LCTRL | pygame.KMOD_LSHIFT
+        out = mgr.process(ev(pygame.KEYDOWN, key=pygame.K_q, mod=both, scancode=inp.SCANCODE_A))
+        self.assertEqual(kinds(out), [(inp.SECRET, None)])  # e.g. an AZERTY keyboard
+
+    def test_focus_loss_forgets_held_modifiers(self):
+        mgr = self.make(pad=False)
+        mgr.process(ev(pygame.KEYDOWN, key=pygame.K_LCTRL, mod=0))
+        mgr.process(ev(pygame.KEYDOWN, key=pygame.K_LSHIFT, mod=0))
+        mgr.process(ev(pygame.WINDOWFOCUSLOST))
+        out = mgr.process(ev(pygame.KEYDOWN, key=pygame.K_a, mod=0))
+        self.assertEqual(kinds(out), [(inp.MOVE, LEFT)])
+
     def test_chord_released_early_does_nothing(self):
         mgr = self.make()
         mgr.process(self.btn(inp.SDL_BACK))

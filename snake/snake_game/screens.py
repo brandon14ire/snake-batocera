@@ -11,6 +11,8 @@ LABEL_TRACKING = 0.08  # uppercase labels: letter-spacing .08em
 BLURB = "Eat to grow. Don’t bite yourself. The edges wrap around, so the board never ends."
 KICKER = "Arcade — No. 01"
 WRAP_HINT = "Edges wrap — leave one side, enter the opposite."
+BLURB_WALLS = "Eat to grow. Don’t bite yourself, and don’t hit the walls: the edges are solid."
+WALL_HINT = "Walls on — hitting an edge ends the game."
 
 # Sample data from Snake Game.dc.html, used until gameplay exists (Milestone 2).
 DEMO_PLAY_PATH = render.walk((18, 12), "R4U2R6U4R5", config.BOARD_COLS, config.BOARD_ROWS)
@@ -199,11 +201,12 @@ def _intro(surf, text, lay, kicker, title, title_design, lines):
     return y
 
 
-def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start game", True),)):
+def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start game", True),),
+               blurb=BLURB, best_label="Best"):
     """Start screen. `menu` is a list of (label, focused) pairs, stacked
     upwards from just above the controls strip."""
-    strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
-    _intro(surf, text, lay, KICKER, "Snake", 136, [BLURB])
+    strip_top = draw_frame(surf, text, lay, best_label, fmt_score(best), hints)
+    _intro(surf, text, lay, KICKER, "Snake", 136, [blurb])
 
     # Menu buttons above the strip: the first (Start game) full size, the
     # rest compact so four items fit under the blurb.
@@ -282,7 +285,7 @@ def play_layer(text, lay):
 
 def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
               score=210, best=480, seconds=102, pause_hint="Space to pause",
-              footer=WRAP_HINT, flash=(), head=theme.ACCENT, show_board=True):
+              footer=WRAP_HINT, flash=(), head=theme.ACCENT, show_board=True, walls=False):
     """Gameplay screen. `flash` names header cells to highlight ("score",
     "best"); `head` recolours the snake's head (the death blink). With
     show_board=False the board area is left for an overlay (the poster)."""
@@ -298,6 +301,11 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
     if show_board:
         _draw_snake(surf, lay, path, food, head)
     draw_footer(surf, text, lay, footer, pause_hint)
+    if show_board and walls:
+        # Walls mode: a heavier ink frame says the edges are solid. Drawn
+        # after the footer, whose background would cover its bottom edge.
+        t = lay.px(6)
+        pygame.draw.rect(surf, theme.INK, lay.board.inflate(2 * t, 2 * t), t)
 
 
 def _draw_snake(surf, lay, path, food, head):
@@ -461,10 +469,13 @@ PICKER_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Skip", "Don’t s
 PICKER_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Skip", "Don’t save"))
 ENTRY_KEY_HINTS = (("Type", "Keyboard"), ("Delete", "Backspace"), ("Done", "Enter"))
 ENTRY_PAD_HINTS = (("Type", "A"), ("Delete", "B"), ("Done", "Start"))
+SETTINGS_KEY_HINTS = (("Move", "Arrows"), ("Change", "Enter"), ("Back", "Esc"))
+SETTINGS_PAD_HINTS = (("Move", "D-pad / Stick"), ("Change", "A"), ("Back", "B"))
 SECRET_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Back", "Esc"))
 SECRET_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Back", "B"))
-BOARD_KEY_HINTS = (("Scroll", "Arrows"), ("Back", "Enter / Esc"), ("Join", "Finish a game"))
-BOARD_PAD_HINTS = (("Scroll", "D-pad / Stick"), ("Back", "A or B"), ("Join", "Finish a game"))
+BOARD_KEY_HINTS = (("Scroll", "\u2191 / \u2193"), ("Wrap / Walls", "\u2190 / \u2192"),
+                   ("Back", "Enter / Esc"))
+BOARD_PAD_HINTS = (("Scroll", "Up / Down"), ("Wrap / Walls", "Left / Right"), ("Back", "A or B"))
 
 
 def _right_area(lay):
@@ -528,6 +539,13 @@ def draw_secret_menu(surf, text, lay, players, actions, focus, offset, hints, me
         empty="The leaderboard is empty.")
 
 
+def draw_settings(surf, text, lay, best, options, actions, focus, hints, description):
+    """Settings: (name, "On"/"Off") rows, a pinned Back, and a line about the
+    focused option."""
+    draw_choose_list(surf, text, lay, ("Best", fmt_score(best)), KICKER, "Settings",
+                     [description], "Options", options, actions, focus, 0, hints)
+
+
 def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, players,
                      actions, focus, offset, hints, message="", empty="No players yet."):
     """A two-column screen with a scrolling list of (name, best) rows on the
@@ -555,9 +573,9 @@ def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, 
     offset = list_window(len(players), focus if focus < len(players) else None, offset, visible)
     y = top
     for i in range(offset, min(len(players), offset + visible)):
-        name, best = players[i]
-        draw_list_row(surf, text, lay, (area.x, y, area.w, row_h), name, fmt_score(best),
-                      i == focus)
+        name, value = players[i]
+        value = fmt_score(value) if isinstance(value, int) else value
+        draw_list_row(surf, text, lay, (area.x, y, area.w, row_h), name, value, i == focus)
         y += row_h + gap
     if not players:
         text.draw(surf, empty, (area.x, top), 400, lay.text_px(16), theme.MUTED)
@@ -645,19 +663,43 @@ def _space_glyph(surf, lay, rect, colour):
     surf.fill(colour, (x1 - t, y - h, t, h + t))
 
 
-def draw_leaderboard(surf, text, lay, best, rows, offset, hints):
-    """Every player ranked by best score, in a ruled table.
+def draw_segmented(surf, text, lay, x, y, options, width):
+    """The design system's segmented control (.seg): equal options in a 2px
+    outline split by rules; the selected one is filled red. `options` is a
+    list of (label, selected). Returns its rect."""
+    h = button_height(text, lay, compact=True)
+    rect = pygame.Rect(x, y, width, h)
+    seg_w = width // len(options)
+    for i, (label, selected) in enumerate(options):
+        cell = pygame.Rect(x + i * seg_w, y, seg_w if i < len(options) - 1 else
+                           width - i * seg_w, h)
+        if selected:
+            surf.fill(theme.ACCENT, cell)
+        text.draw(surf, label, cell.center, 800, lay.text_px(16),
+                  theme.BG if selected else theme.INK, anchor="center")
+        if i:
+            surf.fill(theme.DIVIDER, (cell.x, y, lay.rule, h))
+    pygame.draw.rect(surf, theme.DIVIDER, rect, lay.rule)
+    return rect
 
-    `rows` is a list of (rank, name, best, games). Returns (offset, visible)."""
+
+def draw_leaderboard(surf, text, lay, best, rows, offset, hints, modes=(("Wrap", True),),
+                     empty="No scores yet. Finish a game to add your name."):
+    """Every player on one mode's board, ranked by best score, in a ruled
+    table under a Wrap | Walls switch. `rows` is a list of (rank, name,
+    best, games). Returns (offset, visible)."""
     strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
     _intro(surf, text, lay, KICKER, "Leaderboard", 80,
-           ["Every player’s best score. Finish a game and choose your name to join, "
-            "or to beat your own best."])
+           ["Every player\u2019s best score. Wrap and walls games have separate "
+            "leaderboards: switch between them with left and right."])
     x = lay.start_left.x + lay.start_pad_x
     draw_buttons(surf, text, lay, x, strip_top - lay.px(32) - button_height(text, lay),
                  lay.px(280), [("Back", True)])
 
     area = _right_area(lay)
+    seg = draw_segmented(surf, text, lay, area.x, area.y, list(modes), area.w)
+    area = pygame.Rect(area.x, seg.bottom + lay.px(28), area.w,
+                       area.bottom - seg.bottom - lay.px(28))
     cols = [("#", 0), ("Player", lay.px(56)), ("Best", area.w - lay.px(170)),
             ("Games", area.w - lay.px(64))]
     head_y = area.y
@@ -667,8 +709,8 @@ def draw_leaderboard(surf, text, lay, best, rows, offset, hints):
     surf.fill(theme.DIVIDER, (area.x, head_bottom, area.w, lay.rule))
 
     if not rows:
-        text.draw(surf, "No scores yet. Finish a game to add your name.",
-                  (area.x, head_bottom + lay.px(24)), 400, lay.text_px(16), theme.MUTED)
+        text.draw(surf, empty, (area.x, head_bottom + lay.px(24)), 400, lay.text_px(16),
+                  theme.MUTED)
         return 0, 0
     size = lay.text_px(16)
     row_h = int(size * 2.4)
@@ -689,7 +731,7 @@ def draw_leaderboard(surf, text, lay, best, rows, offset, hints):
         y += row_h
         surf.fill(theme.DIVIDER, (area.x, y - 1, area.w, max(1, lay.px(1))))  # .table row rule
     if offset > 0:
-        _more(surf, text, lay, "↑ More", (area.right, head_y), "topright")
+        _more(surf, text, lay, "\u2191 More", (area.right, head_y - lay.px(24)), "topright")
     if offset + visible < len(rows):
-        _more(surf, text, lay, "↓ More", (area.x, y + lay.px(10)), "topleft")
+        _more(surf, text, lay, "\u2193 More", (area.x, y + lay.px(10)), "topleft")
     return offset, visible

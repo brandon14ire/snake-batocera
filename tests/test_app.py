@@ -38,6 +38,9 @@ class ConfigTest(unittest.TestCase):
         bad = config.validate_settings({"render_height": 999, "safe_margin": True})
         self.assertEqual(bad, config.DEFAULT_SETTINGS)
         self.assertEqual(config.validate_settings({"safe_margin": 5})["safe_margin"], 0.1)
+        self.assertTrue(config.validate_settings({})["wrap"])
+        self.assertFalse(config.validate_settings({"wrap": False})["wrap"])
+        self.assertTrue(config.validate_settings({"wrap": "no"})["wrap"])
 
     def test_read_json(self):
         good = os.path.join(self.tmp, "good.json")
@@ -177,6 +180,13 @@ class AppTest(unittest.TestCase):
             app.step(0.0)
         self.assertIsInstance(app.session.state, states.SecretMenuState)
 
+    def test_debug_keys_logs_presses(self):
+        app = main.App(self.display, debug_keys=True)
+        with self.assertLogs("snake", level="INFO") as logs:
+            app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LCTRL, mod=0, scancode=224))
+        self.assertIn("Key down: left ctrl", logs.output[0])
+        self.assertIn("on MenuState -> nothing", logs.output[0])
+
     def test_pad_chord_exits(self):
         app = main.App(self.display)
         now = [0]
@@ -203,7 +213,13 @@ class AppTest(unittest.TestCase):
 
     def test_info_runs_without_a_window(self):
         lines = []
-        self.assertEqual(main.info(out=lines.append), 0)
+        tmp = tempfile.mkdtemp()
+        try:
+            # A temporary save folder: the test must not touch real saves.
+            with mock.patch.object(config, "save_dir", lambda *a: tmp):
+                self.assertEqual(main.info(out=lines.append), 0)
+        finally:
+            shutil.rmtree(tmp)
         text = "\n".join(lines)
         self.assertIn("Files       all present", text)
         self.assertIn("SDL GameController support available", text)

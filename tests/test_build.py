@@ -53,6 +53,18 @@ class BuildTest(unittest.TestCase):
         build_dist.build(self.src, self.out)
         self.assertFalse(os.path.exists(stale))
 
+    def test_rebuild_keeps_a_local_save_folder(self):
+        save = os.path.join(self.out, "snake", "save")
+        os.makedirs(save)
+        with open(os.path.join(save, "leaderboard.db"), "w") as fh:
+            fh.write("scores")
+        files, problems = build_dist.build(self.src, self.out, zip_too=True)
+        self.assertEqual(problems, [])
+        self.assertTrue(os.path.isfile(os.path.join(save, "leaderboard.db")))
+        self.assertNotIn("save/leaderboard.db", files)
+        with zipfile.ZipFile(os.path.join(self.out, "snake.zip")) as zf:
+            self.assertFalse(any("/save/" in n for n in zf.namelist()))
+
     def test_problems_are_reported(self):
         self.add("snake_game/new.py", b"match x:\n    case 1:\n        pass\n")
         self.add("notes.md", b"hello")
