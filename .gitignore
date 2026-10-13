@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+snake/save/
+build/
+dist/
+._*
+.DS_Store
+.venv-classic/
+.uv-python/

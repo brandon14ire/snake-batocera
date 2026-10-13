@@ -1,0 +1,4 @@
+# Development only. Batocera ships its own classic pygame; nothing here is deployed.
+# pygame-ce is used locally because classic pygame has no wheels for recent
+# Python versions. Game code sticks to the classic pygame 2.0 API subset.
+pygame-ce>=2.5

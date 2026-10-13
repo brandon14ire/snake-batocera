@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><meta name="design_doc_mode" content="canvas"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap"><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;background:#e2e0df;font-family:"Archivo",system-ui,sans-serif;color:#201e1d}a{color:#ec3013}a:hover{color:#ae1800}.dv-turn{padding:40px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);scroll-margin-top:16px}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none}.dv-tname{font:600 13px/1.2 system-ui,sans-serif;color:#1a1a1a}.dv-opts{display:flex;flex-wrap:wrap;gap:56px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px;scroll-margin-top:16px}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(0,0,0,.08);color:#1a1a1a;border-radius:5px;text-decoration:none}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 11px/1.3 system-ui,sans-serif;color:rgba(0,0,0,.55)}.dv-card{max-width:100%;background:#f3f2f2;border:1px solid rgba(0,0,0,.08);box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden}.dv-opt:target .dv-oid{background:#2a78d6;color:#fff}.dv-next{margin:22px 0 0;font:12px/1.5 system-ui,sans-serif;color:rgba(0,0,0,.5)}</style></helmet>
+<section class="dv-turn" id="t1">
+<div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">Snake rendering — three directions, same Modernist frame</span></div>
+<div class="dv-opts">
+<sc-for list="{{ options }}" as="o" hint-placeholder-count="3">
+<div class="dv-opt" id="{{ o.id }}">
+<div class="dv-olabel"><a class="dv-oid" href="#{{ o.id }}">{{ o.id }}</a>{{ o.label }} — start screen</div>
+<div class="dv-card" style="width:960px;height:640px;display:flex;flex-direction:column;font-family:Archivo,system-ui,sans-serif">
+<div style="height:64px;display:flex;align-items:center;gap:12px;padding:0 32px;border-bottom:2px solid rgba(32,30,29,.4)">
+<div style="width:14px;height:14px;background:#ec3013"></div>
+<div style="font-size:18px;font-weight:800;letter-spacing:-0.01em;margin-right:auto">Snake</div>
+<div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Best</div>
+<div style="font-size:18px;font-weight:800;font-variant-numeric:tabular-nums">0480</div>
+</div>
+<div style="flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0">
+<div style="display:flex;flex-direction:column;border-right:2px solid rgba(32,30,29,.4)">
+<div style="flex:1;padding:40px 32px 32px;display:flex;flex-direction:column;gap:20px">
+<div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#ae1800;font-weight:600">Arcade — No. 01</div>
+<div style="font-size:136px;font-weight:800;letter-spacing:-0.045em;line-height:.86;margin-left:-6px">Snake</div>
+<p style="margin:4px 0 0;font-size:16px;line-height:1.5;max-width:340px;text-wrap:pretty">Eat to grow. Don’t bite yourself. The edges wrap around, so the board never ends.</p>
+<div style="margin-top:auto;display:flex;align-items:center;justify-content:space-between;width:280px;padding:16px 18px;background:#ec3013;color:#f3f2f2;font-size:16px;font-weight:800;cursor:pointer" style-hover="background:#dd2b0f"><span>Start game</span><span>→</span></div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:2px solid rgba(32,30,29,.4)">
+<div style="padding:14px 32px 16px;display:flex;flex-direction:column;gap:4px"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Steer</div><div style="font-size:14px;font-weight:600">Arrows / WASD</div></div>
+<div style="padding:14px 20px 16px;display:flex;flex-direction:column;gap:4px;border-left:2px solid rgba(32,30,29,.4)"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Pause</div><div style="font-size:14px;font-weight:600">Space</div></div>
+<div style="padding:14px 20px 16px;display:flex;flex-direction:column;gap:4px;border-left:2px solid rgba(32,30,29,.4)"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Restart</div><div style="font-size:14px;font-weight:600">R</div></div>
+</div>
+</div>
+<div style="padding:40px 32px 32px 48px;display:flex;flex-direction:column;gap:16px">
+<div style="position:relative;width:{{ o.start.w }}px;height:{{ o.start.h }}px;background:#f8f4f4;box-shadow:0 0 0 2px #201e1d">
+<sc-if value="{{ showGrid }}" hint-placeholder-val="{{ true }}"><div style="position:absolute;inset:0;background-image:linear-gradient(to right,rgba(32,30,29,.1) 1px,transparent 1px),linear-gradient(to bottom,rgba(32,30,29,.1) 1px,transparent 1px);background-size:28px 28px"></div></sc-if>
+<sc-for list="{{ o.start.rects }}" as="r" hint-placeholder-count="0"><div style="position:absolute;left:{{ r.x }}px;top:{{ r.y }}px;width:{{ r.w }}px;height:{{ r.h }}px;background:{{ r.bg }};box-shadow:{{ r.sh }}"></div></sc-for>
+</div>
+<div style="display:flex;gap:12px;align-items:baseline;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d"><span style="color:#201e1d;font-weight:800">{{ o.label }}</span><span>{{ o.note }}</span></div>
+</div>
+</div>
+</div>
+<div class="dv-olabel" style="margin-top:18px"><a class="dv-oid" href="#{{ o.id }}">{{ o.id }}</a>{{ o.label }} — gameplay</div>
+<div class="dv-card" style="width:960px;height:640px;display:flex;flex-direction:column;font-family:Archivo,system-ui,sans-serif">
+<div style="height:72px;display:grid;grid-template-columns:minmax(0,1fr) 150px 150px 150px 72px;border-bottom:2px solid rgba(32,30,29,.4)">
+<div style="display:flex;align-items:center;gap:12px;padding:0 32px"><div style="width:14px;height:14px;background:#ec3013"></div><div style="font-size:18px;font-weight:800;letter-spacing:-0.01em">Snake</div></div>
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 20px;border-left:2px solid rgba(32,30,29,.4)"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Score</div><div style="font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:#ec3013">0210</div></div>
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 20px;border-left:2px solid rgba(32,30,29,.4)"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Best</div><div style="font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">0480</div></div>
+<div style="display:flex;flex-direction:column;justify-content:center;gap:2px;padding:0 20px;border-left:2px solid rgba(32,30,29,.4)"><div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#605d5d">Time</div><div style="font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums">01:42</div></div>
+<div style="display:flex;align-items:center;justify-content:center;gap:5px;border-left:2px solid rgba(32,30,29,.4);cursor:pointer" style-hover="background:rgba(32,30,29,.07)"><div style="width:5px;height:18px;background:#201e1d"></div><div style="width:5px;height:18px;background:#201e1d"></div></div>
+</div>
+<div style="flex:1;padding:28px 32px 0">
+<div style="position:relative;width:{{ o.game.w }}px;height:{{ o.game.h }}px;background:#f8f4f4;box-shadow:0 0 0 2px #201e1d">
+<sc-if value="{{ showGrid }}" hint-placeholder-val="{{ true }}"><div style="position:absolute;inset:0;background-image:linear-gradient(to right,rgba(32,30,29,.1) 1px,transparent 1px),linear-gradient(to bottom,rgba(32,30,29,.1) 1px,transparent 1px);background-size:28px 28px"></div></sc-if>
+<sc-for list="{{ o.game.rects }}" as="r" hint-placeholder-count="0"><div style="position:absolute;left:{{ r.x }}px;top:{{ r.y }}px;width:{{ r.w }}px;height:{{ r.h }}px;background:{{ r.bg }};box-shadow:{{ r.sh }}"></div></sc-for>
+<sc-if value="{{ wrapCue }}" hint-placeholder-val="{{ true }}">
+<div style="position:absolute;left:-14px;top:{{ wrapTop }}px;width:6px;height:28px;background:#ec3013"></div>
+<div style="position:absolute;right:-14px;top:{{ wrapTop }}px;width:6px;height:28px;background:#ec3013"></div>
+</sc-if>
+</div>
+</div>
+<div style="height:52px;display:flex;align-items:center;gap:10px;padding:0 32px;font-size:12px;color:#605d5d">
+<div style="width:6px;height:14px;background:#ec3013"></div><span>Edges wrap — leave one side, enter the opposite.</span><span style="margin-left:auto">Space to pause</span>
+</div>
+</div>
+</div>
+</sc-for>
+</div>
+<p class="dv-next">Try next: “go with <a class="dv-oid" href="#1b">1b</a>” · “<a class="dv-oid" href="#1a">1a</a> blocks with the tapering tail from <a class="dv-oid" href="#1c">1c</a>” · “add pause and game-over screens”</p>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;showGrid&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;},&quot;wrapCue&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;}}">
+const C = 28, INK = '#201e1d', RED = '#ec3013';
+function walk(start, moves, cols) {
+  const pts = [start.slice()];
+  let [x, y] = start;
+  (moves.match(/[UDLR]\d+/g) || []).forEach(m => {
+    const d = m[0], n = +m.slice(1);
+    for (let i = 0; i < n; i++) {
+      if (d === 'R') x = (x + 1) % cols; if (d === 'L') x = (x - 1 + cols) % cols;
+      if (d === 'D') y++; if (d === 'U') y--;
+      pts.push([x, y]);
+    }
+  });
+  return pts.reverse();
+}
+function build(style, path, food, cols, rows) {
+  const out = [];
+  const R = (x, y, w, h, bg, bd) => out.push({ x, y, w, h, bg, sh: bd ? `inset 0 0 0 2px ${bd}` : 'none' });
+  const n = path.length;
+  if (style === 'blocks') {
+    R(food[0]*C+7, food[1]*C+7, C-14, C-14, 'transparent', INK);
+    path.slice().reverse().forEach(([x, y], j) => { const i = n-1-j; R(x*C+2, y*C+2, C-4, C-4, i === 0 ? INK : RED); });
+  } else if (style === 'line') {
+    const t = 10, o = (C - t) / 2;
+    R(food[0]*C+o, food[1]*C+o, t, t, RED);
+    for (let i = 0; i < n - 1; i++) {
+      const [x1, y1] = path[i], [x2, y2] = path[i+1];
+      if (Math.abs(x1-x2) + Math.abs(y1-y2) === 1) {
+        R(Math.min(x1,x2)*C+o, Math.min(y1,y2)*C+o, x1 !== x2 ? C+t : t, y1 !== y2 ? C+t : t, INK);
+      } else {
+        const y = y1;
+        R(0, y*C+o, o+t, t, INK);
+        R((cols-1)*C+o, y*C+o, C-o, t, INK);
+      }
+    }
+    const [hx, hy] = path[0];
+    R(hx*C+4, hy*C+4, C-8, C-8, RED);
+  } else {
+    R(food[0]*C+8, food[1]*C+8, C-16, C-16, INK);
+    path.slice().reverse().forEach(([x, y], j) => {
+      const i = n-1-j, s = Math.round(C-4 - (C-4-8) * i / (n-1)), o = (C - s) / 2;
+      R(x*C+o, y*C+o, s, s, i === 0 ? RED : 'transparent', i === 0 ? null : RED);
+    });
+  }
+  return { rects: out, w: cols*C, h: rows*C };
+}
+const GAME = walk([18,12], 'R4U2R6U4R5', 32);
+const START = walk([4,11], 'R4U3L5U3R5', 12);
+const DEFS = [
+  { id: '1a', style: 'blocks', label: 'Blocks', note: 'Gapped red tiles, ink head' },
+  { id: '1b', style: 'line', label: 'Line', note: 'Continuous ink stroke, red head' },
+  { id: '1c', style: 'taper', label: 'Taper', note: 'Outlined cells shrinking to the tail' }
+];
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      showGrid: this.props.showGrid ?? true,
+      wrapCue: this.props.wrapCue ?? true,
+      wrapTop: 6 * C,
+      options: DEFS.map(d => ({ ...d,
+        start: build(d.style, START, [10,5], 12, 14),
+        game: build(d.style, GAME, [7,6], 32, 17)
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

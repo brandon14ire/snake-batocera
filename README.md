@@ -1,0 +1,309 @@
+# Snake for Batocera
+
+A Snake game in Python and Pygame for Batocera Linux on a TV, played with a
+controller. The look follows the design reference `Snake Game.dc.html`
+(variant 1b "Line") and the Modernist design system in `_ds/`.
+
+> **Status: Milestone 6 of 6, awaiting the on-device test.** The game is
+> complete and packaged. It has been tested on a Linux PC with pygame-ce 2.5.8
+> and with classic pygame 2.6.1 (the version Batocera ships), but **not yet on
+> a Raspberry Pi running Batocera**. Run the checklist in `DEVICE_TEST.md` to
+> confirm it there. See `CLAUDE.md` for what has and hasn't been verified.
+
+## Installing on Batocera
+
+### 1. Build the game folder
+
+On your computer, in this project folder (only Python 3 is needed):
+
+```sh
+python3 tools/build_dist.py --zip
+```
+
+This creates `dist/snake/`, a clean copy of the game with only the files it
+needs to run (about 1.5 MB), and `dist/snake.zip` with the same folder inside.
+
+### 2. Copy it to the Batocera machine
+
+The folder must end up as **`/userdata/roms/pygame/snake/`**, so that the
+launcher is at `/userdata/roms/pygame/snake/snake.pygame`. Use any one of these
+methods. The Batocera machine must be switched on and on your network.
+
+**Over the network share (easiest).** Batocera shares `/userdata` as `share`:
+
+- Windows: open `\\BATOCERA\share\roms\pygame\` in File Explorer.
+- macOS: Finder → Go → Connect to Server → `smb://batocera.local/share`, then
+  open `roms/pygame`.
+- Linux: open `smb://batocera.local/share/roms/pygame/` in your file manager.
+
+Drag the `dist/snake` folder into `pygame`. If `batocera.local` doesn't work,
+use the machine's IP address (Batocera menu → Network Settings).
+
+**With `scp`** (SSH; the default password is `linux`):
+
+```sh
+scp -r dist/snake root@batocera.local:/userdata/roms/pygame/
+```
+
+**With a USB stick.** Copy `dist/snake` (or unzip `dist/snake.zip`) onto the
+stick and plug it into the Pi. Batocera mounts it under `/media/`. Then copy
+it into place over SSH:
+
+```sh
+ssh root@batocera.local
+ls /media/                                   # find the stick's name
+cp -r /media/<STICK>/snake /userdata/roms/pygame/
+```
+
+### 3. Show it in EmulationStation
+
+In Batocera: **Main menu → Game settings → Update gamelists**. Snake then
+appears under the **Pygame** system, inside a `snake` folder (Batocera's own
+sample pygame game, pygun, is laid out the same way).
+
+### Optional: picture and description
+
+To give the game a picture and description, add this inside `<gameList>` in
+`/userdata/roms/pygame/gamelist.xml` (create the file with `<?xml
+version="1.0"?><gameList></gameList>` if it doesn't exist):
+
+```xml
+<game>
+  <path>./snake/snake.pygame</path>
+  <name>Snake</name>
+  <desc>Eat to grow. Don't bite yourself. The edges wrap around, so the board never ends.</desc>
+  <genre>Arcade</genre>
+  <players>1</players>
+  <image>./snake/media/snake.png</image>
+</game>
+<folder>
+  <path>./snake</path>
+  <name>Snake</name>
+  <image>./snake/media/snake.png</image>
+</folder>
+```
+
+EmulationStation rewrites `gamelist.xml` when it exits, so edit it while
+EmulationStation is stopped, for example over SSH:
+`/etc/init.d/S31emulationstation stop`, edit, then
+`/etc/init.d/S31emulationstation start`. Then run Update gamelists.
+
+### Updating
+
+Build again and copy the new `dist/snake` over the old folder. Your best score
+and settings live in a different folder (see below), so they are kept.
+
+### Uninstalling
+
+Delete `/userdata/roms/pygame/snake/` and, to remove your scores and settings
+too, `/userdata/saves/pygame/snake/`. Remove the `gamelist.xml` entries if you
+added them, then run Update gamelists.
+
+## Controls
+
+| Action | Controller | Keyboard |
+|---|---|---|
+| Steer / move through menus | D-pad or left stick | Arrow keys or WASD |
+| Choose a menu item | A, X or Y | Enter |
+| Pause / resume | Start | Space, P or Esc |
+| Back (resume from pause, leave game over) | B or Select | Esc or Backspace |
+| Restart | Pause menu → Restart | R |
+| Quit | Main menu → Exit to Batocera, or hold Select+Start for half a second | Esc on the main menu, or Alt+F4 |
+
+- Batocera's own exit, **Hotkey+Start**, always works too.
+- Holding a direction in a menu repeats after a short delay.
+- A diagonal on the D-pad or stick always means "turn": the snake takes the
+  direction at right angles to the way it is going.
+- During play only Start pauses, so pressing B by mistake doesn't interrupt
+  the game.
+- If the last controller is unplugged during a game, the game pauses and asks
+  you to reconnect. It stays paused after reconnecting until you resume.
+- The control hints on screen show controller or keyboard labels, depending on
+  which you used last.
+
+### Controllers and Batocera's pad-to-keyboard
+
+Batocera can turn controller buttons into key presses for pygame games
+("pad to keyboard"). The game reads controllers directly, so it doesn't need
+this. Two things stop it causing double presses:
+
+- On Batocera, the keyboard is ignored while a controller is connected
+  (except Esc, which Batocera never sends for a pad).
+- `snake.pygame.keys` tells Batocera which keys to send for this game. They
+  match the game's own controls (D-pad and stick → arrows, A/X/Y → Enter,
+  B/Select → Backspace, Start → Space), so even if the game couldn't see the
+  controller directly, the pad would still work.
+
+On any other computer the keyboard always works, so you can test on a laptop
+with or without a pad plugged in. Set `"keyboard_with_pad"` in
+`controls.json` to `"ignore"` or `"allow"` to override this.
+
+### `controls.json`
+
+The optional file `snake/controls.json` adjusts controller handling. Most pads
+are recognised by SDL and need no changes. For pads SDL doesn't recognise, the
+`joystick` section gives the raw button, hat and axis numbers (find them with
+`evtest` or `jstest`). The `pads` section overrides them for pads whose name
+contains the given text. `--info` (see Troubleshooting) shows whether each pad
+is recognised. If the file is missing or invalid, the built-in defaults are
+used and a warning is written to the log.
+
+## How the game plays
+
+- The snake starts at 7 cells a second and speeds up by 0.5 every 5 foods,
+  up to 15. Each food scores 10 points and makes the snake one cell longer;
+  the score flashes red when it goes up.
+- The edges wrap: leaving one side brings you in on the opposite side. Red
+  marks outside the board show where the snake is crossing.
+- The only way to die is running into your own body. Moving into the cell your
+  tail is leaving is allowed.
+- Up to two turns can be queued between moves, and a turn back the way you came
+  is ignored. Quick presses can never reverse the snake into itself.
+- When the game ends, the board freezes as it was before the fatal move and
+  the snake's head blinks for a moment (buttons are ignored, so a late press
+  can't skip the result). Then the board turns into a red results screen with
+  your score, best, time and length, and Play again / Main menu. Filling the
+  whole board counts as a win ("Board cleared").
+- The best score is saved and shown on the start screen and in the header. A
+  new best is marked in ink on the results screen, and the Best cell flashes at
+  the moment you pass your old best.
+- Sound effects play for turning, eating, menus, game over and a new best.
+  Background music can be switched on or off from the main menu; the choice is
+  remembered. If there is no audio device, the game runs silently.
+
+## Settings
+
+The game reads an optional `settings.json` from its save folder:
+
+```json
+{ "render_height": 1080, "safe_margin": 0.0, "music": true, "perf_log": false }
+```
+
+- `render_height`: `1080` (default) or `720`. The game draws at this height and
+  the GPU scales it to the TV. Use 720 if the game is slow on a Raspberry Pi.
+- `safe_margin`: from 0 to 0.1. This is the fraction of the screen left empty
+  on each edge, for TVs that crop the picture (overscan).
+- `music`: `true` or `false`. The main-menu Music toggle writes this; other
+  keys in the file are kept.
+- `perf_log`: `true` logs frame statistics to `snake.log` every 10 seconds,
+  for checking speed on the device. A summary for the whole session is always
+  logged at exit, for example:
+  `Perf (whole session): 59.9 loops/s, 3 late (worst 41 ms), 812 redraws averaging 1.2 ms (worst 6.8 ms)`.
+  "Late" counts loop passes that took over 25 ms.
+
+### Where data is stored
+
+| Environment | Save folder |
+|---|---|
+| Batocera | `/userdata/saves/pygame/snake/` (network share: `\\BATOCERA\share\saves\pygame\snake\`) |
+| Development | `snake/save/` (ignored by git and by the build) |
+
+| File | Contents |
+|---|---|
+| `highscore.json` | `{"best": 480}` |
+| `settings.json` | the settings above |
+| `snake.log` | log of the last launch (overwritten each time) |
+
+Files are written atomically, so a crash or power cut can't leave a
+half-written save. A missing or corrupt file is treated as empty, and if the
+folder can't be written the game still plays (the log says why). To reset the
+best score, delete `highscore.json`.
+
+## Troubleshooting
+
+Start with the log, `/userdata/saves/pygame/snake/snake.log`, and the
+diagnostics, which print versions, controllers, audio and paths without
+opening a window:
+
+```sh
+ssh root@batocera.local
+python /userdata/roms/pygame/snake/snake.pygame --info
+```
+
+| Problem | What to try |
+|---|---|
+| Snake isn't listed | Check the path is `/userdata/roms/pygame/snake/snake.pygame`, then run Update gamelists. |
+| It starts and goes straight back to the menu | Read `snake.log`; the error is at the end. |
+| "Something went wrong" screen | The game hit an error. The details are in `snake.log`. |
+| Slow or jerky | Set `"render_height": 720` in `settings.json`. Set `"perf_log": true` to measure. |
+| Picture cut off at the edges | Set `"safe_margin": 0.03` (or up to `0.1`). |
+| Controller does nothing | `--info` lists pads. A pad shown as "raw joystick" uses the `controls.json` mapping; adjust its button numbers. |
+| Each press counts twice | Check `"keyboard_with_pad"` in `controls.json` is `"auto"` or `"ignore"`. |
+| No sound | Check the `Audio` line in `snake.log` and Batocera's audio output setting. The game plays silently if audio fails. |
+| Can't get out of the game | Hotkey+Start, or hold Select+Start for half a second. |
+
+## Development
+
+Requires Python 3.9 or newer.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python snake/snake.pygame --windowed               # main menu in a window
+.venv/bin/python snake/snake.pygame --windowed --screen play # skip the menu
+.venv/bin/python snake/snake.pygame                          # fullscreen
+```
+
+| Option | Meaning |
+|---|---|
+| `--windowed` | Run in a window instead of fullscreen |
+| `--window WxH` | Window size with `--windowed` (default `1280x720`) |
+| `--height 1080\|720` | Logical render height; overrides `settings.json` |
+| `--screen start\|play` | Open on the main menu (default), or `play` to start a game straight away |
+| `--info` | Print diagnostics and exit (no window) |
+| `--perf` | Log frame statistics every 10 seconds |
+| `--crash-test` | Raise an error after the first frame to check the crash screen |
+
+If the window never appears on a Linux Wayland desktop, try forcing SDL's
+Wayland driver: `SDL_VIDEODRIVER=wayland .venv/bin/python snake/snake.pygame --windowed`.
+
+### Testing
+
+```sh
+.venv/bin/python -m unittest discover tests      # all tests (headless, about 20 s)
+.venv/bin/python tools/screenshot.py --out DIR   # render screens to PNG
+.venv/bin/python tools/screenshot.py --media     # regenerate snake/media/snake.png
+.venv/bin/python tools/profile.py                # draw time of each screen
+.venv/bin/python tools/soak.py --minutes 60      # an hour of bot play, fast
+.venv/bin/python tools/soak.py --minutes 10 --realtime  # the real 60 fps loop
+python3 tools/gen_sounds.py                      # regenerate the WAV files
+python3 tools/build_dist.py --zip                # build dist/snake and dist/snake.zip
+```
+
+The tests cover rules, input translation, menus and states, saves, audio,
+display scaling at several window sizes, the build, a smoke test where a bot
+plays through every screen, and fault injection (deleted fonts, sounds and
+`controls.json`, corrupt saves, and forced errors that must show the error
+screen and exit with code 1).
+
+**Classic pygame.** The development `.venv` uses pygame-ce, but Batocera ships
+classic pygame 2.6.1, which has no wheels for the newest Python. To test
+against it, create a Python 3.12 environment with `uv` (kept inside the
+project and ignored by git):
+
+```sh
+.venv/bin/pip install uv
+UV_PYTHON_INSTALL_DIR=$PWD/.uv-python .venv/bin/uv python install 3.12
+UV_PYTHON_INSTALL_DIR=$PWD/.uv-python .venv/bin/uv venv -p 3.12 .venv-classic
+.venv/bin/uv pip install -p .venv-classic/bin/python pygame==2.6.1
+.venv-classic/bin/python -m unittest discover tests
+```
+
+The sounds in `snake/assets/sounds/` are synthesised by `tools/gen_sounds.py`
+with the Python standard library; the script is deterministic.
+
+### Project layout
+
+```
+snake/                the deployable game folder (copied to Batocera)
+  snake.pygame        launcher that Batocera runs
+  snake.pygame.keys   Batocera pad-to-keyboard mapping for this game
+  controls.json       optional controller settings
+  snake_game/         game code
+  assets/fonts/       Archivo (SIL Open Font License, see OFL.txt)
+  assets/sounds/      generated sound effects and music loop
+  media/snake.png     picture for EmulationStation
+tests/                unit tests
+tools/                build, screenshots, profiling, soak runs, sound generator
+DEVICE_TEST.md        the on-device checklist
+```

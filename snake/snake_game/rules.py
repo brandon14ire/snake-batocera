@@ -1,0 +1,139 @@
+"""Snake game rules. Pure Python with no pygame, so every rule is unit-testable.
+
+The board wraps at every edge (from the design), so the only way to die is
+running into your own body.
+"""
+
+import random
+from collections import deque
+
+from . import config
+
+UP = (0, -1)
+DOWN = (0, 1)
+LEFT = (-1, 0)
+RIGHT = (1, 0)
+DIRECTIONS = (UP, DOWN, LEFT, RIGHT)
+
+POINTS_PER_FOOD = 10
+START_SPEED = 7.0       # moves per second
+SPEED_STEP = 0.5        # added every SPEED_EVERY foods...
+SPEED_EVERY = 5
+MAX_SPEED = 15.0        # ...up to this
+START_LENGTH = 3
+TURN_BUFFER = 2         # turns that can be queued between two moves
+
+# Events returned by Game.update()
+MOVED = "moved"
+ATE = "ate"
+DIED = "died"
+WON = "won"
+
+
+def opposite(d):
+    return (-d[0], -d[1])
+
+
+def speed_for(foods):
+    """Moves per second after eating `foods` items."""
+    return min(START_SPEED + SPEED_STEP * (foods // SPEED_EVERY), MAX_SPEED)
+
+
+class Game:
+    def __init__(self, cols=config.BOARD_COLS, rows=config.BOARD_ROWS, rng=None,
+                 snake=None, direction=RIGHT, food=None):
+        self.cols = cols
+        self.rows = rows
+        self.rng = rng or random.Random()
+        if snake is None:
+            hx, hy = cols // 4 + START_LENGTH - 1, rows // 2
+            snake = [(hx - i, hy) for i in range(START_LENGTH)]
+        self.snake = deque(snake)           # head first
+        self.direction = direction
+        self.turns = deque()
+        self.score = 0
+        self.foods = 0
+        self.elapsed = 0.0                  # seconds of play
+        self.speed = START_SPEED
+        self.over = False
+        self.won = False
+        self._acc = 0.0
+        self.food = food if food is not None else self._spawn_food()
+
+    @property
+    def head(self):
+        return self.snake[0]
+
+    # -- input -------------------------------------------------------------
+    def turn(self, d):
+        """Queue a turn. Returns False if it was rejected.
+
+        A turn is checked against the last *queued* direction, not the current
+        one, so two quick presses (e.g. UP then LEFT while moving RIGHT) can
+        never add up to a reversal into the snake's own neck.
+        """
+        if self.over or d not in DIRECTIONS or len(self.turns) >= TURN_BUFFER:
+            return False
+        last = self.turns[-1] if self.turns else self.direction
+        if d == last or d == opposite(last):
+            return False
+        self.turns.append(d)
+        return True
+
+    # -- time --------------------------------------------------------------
+    def update(self, dt):
+        """Advance by dt seconds; returns the list of events that happened."""
+        if self.over:
+            return []
+        self.elapsed += dt
+        self._acc += dt
+        events = []
+        while self._acc >= 1.0 / self.speed and not self.over:
+            self._acc -= 1.0 / self.speed  # the speed can change as the snake eats
+            events.extend(self.step())
+        return events
+
+    def step(self):
+        """Move one cell."""
+        if self.over:
+            return []
+        if self.turns:
+            self.direction = self.turns.popleft()
+        hx, hy = self.head
+        dx, dy = self.direction
+        new_head = ((hx + dx) % self.cols, (hy + dy) % self.rows)
+        eating = new_head == self.food
+
+        # The tail moves out of its cell this step unless the snake grows, so
+        # chasing your own tail is legal.
+        body = list(self.snake)
+        if not eating:
+            body.pop()
+        if new_head in body:
+            self.over = True
+            return [DIED]
+
+        self.snake.appendleft(new_head)
+        if not eating:
+            self.snake.pop()
+            return [MOVED]
+
+        self.score += POINTS_PER_FOOD
+        self.foods += 1
+        self.speed = speed_for(self.foods)
+        self.food = self._spawn_food()
+        if self.food is None:
+            self.over = True
+            self.won = True
+            return [MOVED, ATE, WON]
+        return [MOVED, ATE]
+
+    # -- food --------------------------------------------------------------
+    def free_cells(self):
+        occupied = set(self.snake)
+        return [(x, y) for y in range(self.rows) for x in range(self.cols)
+                if (x, y) not in occupied]
+
+    def _spawn_food(self):
+        free = self.free_cells()
+        return self.rng.choice(free) if free else None

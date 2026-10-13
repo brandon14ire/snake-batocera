@@ -1,0 +1,30 @@
+{
+  "_help": [
+    "Optional controller settings. Delete this file to use the built-in defaults.",
+    "Most pads are recognised by SDL and use the standard layout automatically:",
+    "D-pad or left stick to steer, A/X/Y to confirm, B to go back, Start to pause,",
+    "Select to go back, and Select+Start held for half a second to exit.",
+    "The 'joystick' section only applies to pads SDL does not recognise, and",
+    "'pads' overrides it for pads whose name contains the given text.",
+    "List a pad-name fragment in 'force_joystick' to ignore SDL's mapping for it.",
+    "Button numbers can be found with the 'evtest' or 'jstest' tools.",
+    "'keyboard_with_pad': 'auto' ignores the keyboard (except Esc) while a pad is",
+    "connected on Batocera only; 'ignore' or 'allow' force either behaviour."
+  ],
+  "stick_deadzone": 0.5,
+  "stick_release": 0.3,
+  "use_sdl_controller": true,
+  "keyboard_with_pad": "auto",
+  "force_joystick": [],
+  "joystick": {
+    "confirm": [0, 1, 2, 3],
+    "back": [6, 8],
+    "pause": [7, 9],
+    "hat": 0,
+    "axis_x": 0,
+    "axis_y": 1,
+    "invert_y": false,
+    "dpad_buttons": {}
+  },
+  "pads": {}
+}

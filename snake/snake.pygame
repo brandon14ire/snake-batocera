@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Snake: launcher for Batocera's pygame system (also runs with plain Python)."""
+
+import os
+import sys
+
+sys.dont_write_bytecode = True  # keep the rom folder free of __pycache__
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from snake_game.main import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
