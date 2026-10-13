@@ -328,6 +328,27 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(esc[0].escape)
         self.assertFalse(bksp[0].escape)
 
+    def test_text_mode(self):
+        mgr = self.make(pad=False)
+        mgr.text_mode = True
+        key = lambda k: mgr.process(ev(pygame.KEYDOWN, key=k, mod=0))  # noqa: E731
+        typed = [a.text for k in (pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d, pygame.K_r,
+                                  pygame.K_p, pygame.K_SPACE, pygame.K_7, pygame.K_MINUS,
+                                  pygame.K_PERIOD, pygame.K_w) for a in key(k)]
+        self.assertEqual("".join(typed), "WASDRP 7-.W")  # repeats aren't de-duplicated
+        self.assertEqual(kinds(key(pygame.K_UP)), [(inp.MOVE, UP)])
+        self.wait(100)
+        self.assertEqual(kinds(key(pygame.K_RETURN)), [(inp.CONFIRM, None)])
+        self.assertEqual(kinds(key(pygame.K_BACKSPACE)), [(inp.BACK, None)])
+        mgr.text_mode = False
+        self.wait(100)
+        self.assertEqual(kinds(key(pygame.K_w)), [(inp.MOVE, UP)])
+
+    def test_text_mode_still_ignores_keyboard_with_pad_on_batocera(self):
+        mgr = self.make(batocera=True)
+        mgr.text_mode = True
+        self.assertEqual(mgr.process(ev(pygame.KEYDOWN, key=pygame.K_a, mod=0)), [])
+
     def test_held_key_repeats_until_released(self):
         mgr = self.make(pad=False)
         mgr.process(ev(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0))
@@ -348,6 +369,53 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(kinds(mgr.tick()), [(inp.QUIT, None)])
         self.wait(1000)
         self.assertEqual(mgr.tick(), [])
+
+    def test_holding_l_and_r_opens_the_secret_menu(self):
+        mgr = self.make()
+        self.assertEqual(mgr.process(self.btn(inp.SDL_L)), [])   # no action on its own
+        self.assertEqual(mgr.process(self.btn(inp.SDL_R)), [])
+        self.wait(inp.SECRET_HOLD_MS - 1)
+        self.assertEqual(mgr.tick(), [])
+        self.wait(1)
+        with self.assertLogs("snake", level="INFO"):
+            self.assertEqual(kinds(mgr.tick()), [(inp.SECRET, None)])
+        self.wait(5000)
+        self.assertEqual(mgr.tick(), [])                         # once per hold
+        mgr.process(self.btn(inp.SDL_R, down=False))
+        mgr.process(self.btn(inp.SDL_R))
+        self.wait(inp.SECRET_HOLD_MS)
+        with self.assertLogs("snake", level="INFO"):
+            self.assertEqual(kinds(mgr.tick()), [(inp.SECRET, None)])  # again after re-pressing
+
+    def test_l_and_r_released_early_or_alone(self):
+        mgr = self.make()
+        mgr.process(self.btn(inp.SDL_L))
+        self.wait(5000)
+        self.assertEqual(mgr.tick(), [])                         # L alone
+        mgr.process(self.btn(inp.SDL_R))
+        self.wait(1000)
+        mgr.process(self.btn(inp.SDL_L, down=False))
+        self.wait(5000)
+        self.assertEqual(mgr.tick(), [])                         # let go after 1 s
+
+    def test_raw_joystick_shoulders(self):
+        mgr = self.make("joystick")
+        for b in (4, 5):
+            self.assertEqual(mgr.process(ev(pygame.JOYBUTTONDOWN, instance_id=PAD, button=b)), [])
+        self.wait(inp.SECRET_HOLD_MS)
+        with self.assertLogs("snake", level="INFO"):
+            self.assertEqual(kinds(mgr.tick()), [(inp.SECRET, None)])
+
+    def test_ctrl_shift_a(self):
+        ctrl_shift = pygame.KMOD_LCTRL | pygame.KMOD_LSHIFT
+        for batocera, text_mode in ((False, False), (True, False), (False, True)):
+            mgr = self.make(batocera=batocera)  # a pad is connected
+            mgr.text_mode = text_mode
+            out = mgr.process(ev(pygame.KEYDOWN, key=pygame.K_a, mod=ctrl_shift))
+            self.assertEqual(kinds(out), [(inp.SECRET, None)], (batocera, text_mode))
+        mgr = self.make(pad=False)
+        self.assertEqual(kinds(mgr.process(ev(pygame.KEYDOWN, key=pygame.K_a,
+                                              mod=pygame.KMOD_LSHIFT))), [(inp.MOVE, LEFT)])
 
     def test_chord_released_early_does_nothing(self):
         mgr = self.make()

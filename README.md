@@ -108,7 +108,9 @@ added them, then run Update gamelists.
 | Pause / resume | Start | Space, P or Esc |
 | Back (resume from pause, leave game over) | B or Select | Esc or Backspace |
 | Restart | Pause menu → Restart | R |
+| Secret menu (on the Leaderboard screen) | Hold L + R for 2 seconds | Ctrl+Shift+A |
 | Quit | Main menu → Exit to Batocera, or hold Select+Start for half a second | Esc on the main menu, or Alt+F4 |
+| Type a name (after a game) | D-pad to a key, A types, B deletes, Start finishes | Type, Backspace deletes, Enter finishes, Esc goes back |
 
 - Batocera's own exit, **Hotkey+Start**, always works too.
 - Holding a direction in a menu repeats after a short delay.
@@ -172,6 +174,63 @@ used and a warning is written to the log.
   Background music can be switched on or off from the main menu; the choice is
   remembered. If there is no audio device, the game runs silently.
 
+## Leaderboard
+
+The game keeps a list of everyone who has played, each with their own best
+score, rather than a list of every game (so it can't fill up with repeats).
+
+- **After a game that scored something**, the game asks **Who played?** It
+  lists the saved names, most recent first, with the last player already
+  selected, so a returning player just presses A (or Enter). Choose
+  **+ New player** to add a name, or **Don't save** to skip. Games that score
+  0 don't ask.
+- **Adding a name** uses an on-screen keyboard: move with the D-pad or stick,
+  A types the highlighted key, B deletes, Start (or the Done key) finishes.
+  On a computer you can simply type and press Enter. Names are up to 10
+  characters (A–Z, 0–9, space, `-` and `.`) and are shown in capitals. Typing
+  a name that's already saved, in any capitals, uses that player.
+- **The results screen** then shows the player's name, their personal best,
+  their rank and the time. Beating your own earlier best is marked in ink.
+- **Main menu → Leaderboard** lists every player ranked by best score, with
+  how many games they've saved. Scroll with up and down; any of A, B, Enter or
+  Esc goes back.
+
+### Secret menu: rename or remove players
+
+On the **Leaderboard** screen, **hold L and R together for 2 seconds** on the
+controller, or press **Ctrl+Shift+A** on a keyboard. Nothing on screen hints
+that it exists.
+
+- It lists every player. Choose one for **Rename**, **Remove** or **Cancel**.
+- **Rename** opens the keyboard with the current name filled in. The player's
+  best score and games are kept. A name another player already has is
+  refused, so two players can't end up with the same name.
+- **Remove** asks "Remove TOM?" first, with **Cancel** selected, because it
+  can't be undone.
+- Changes are saved immediately. B (or Esc) steps back; **Back to
+  leaderboard** leaves the menu.
+
+### Where it's stored
+
+The leaderboard is stored in an **SQLite database**, `leaderboard.db`, in the
+save folder (see below), so it survives restarts, reboots and reinstalls. Each
+save is a single database transaction, so a crash or power cut leaves either
+the previous leaderboard or the new one, never a half-written file. Up to 100
+players are kept; beyond that, the one who hasn't played for longest is
+dropped.
+
+- If you played an earlier version, its `leaderboard.json` is imported into
+  the database automatically on the first launch and renamed
+  `leaderboard.json.imported`.
+- If the Python on the machine was built without SQLite support, or the
+  database can't be opened, the game keeps the leaderboard in
+  `leaderboard.json` instead and says so in `snake.log`. `--info` shows which
+  one is in use.
+- If `leaderboard.db` is ever damaged, it is renamed `leaderboard.db.corrupt`
+  and a new, empty leaderboard is started; the game never stops because of it.
+- To start the leaderboard again, delete `leaderboard.db` while the game isn't
+  running. To look inside it or remove one player, any SQLite tool works, for
+  example `sqlite3 leaderboard.db "DELETE FROM players WHERE name = 'TOM'"`.
 ## Settings
 
 The game reads an optional `settings.json` from its save folder:
@@ -201,7 +260,9 @@ The game reads an optional `settings.json` from its save folder:
 
 | File | Contents |
 |---|---|
-| `highscore.json` | `{"best": 480}` |
+| `highscore.json` | `{"best": 480}`, the overall best (also shown in the header) |
+| `leaderboard.db` | the leaderboard: an SQLite database with a `players` table (name, best, games, last_played) |
+| `leaderboard.json` | only used if SQLite isn't available (see Leaderboard) |
 | `settings.json` | the settings above |
 | `snake.log` | log of the last launch (overwritten each time) |
 

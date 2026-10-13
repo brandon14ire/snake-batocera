@@ -32,14 +32,24 @@ RESTART = "restart"
 QUIT = "quit"
 PAD_ADDED = "pad_added"
 PAD_REMOVED = "pad_removed"
+TEXT = "text"            # a typed character (only in text mode)
+SECRET = "secret"        # the hidden key combo (opens the secret menu)
 
 REPEAT_DELAY_MS = 350
 REPEAT_INTERVAL_MS = 120
 DEBOUNCE_MS = 80
 CHORD_HOLD_MS = 500
+SECRET_HOLD_MS = 2000
+
+# Buttons held together for a while: (buttons, hold time, action, log line).
+CHORDS = (
+    (frozenset(("back", "pause")), CHORD_HOLD_MS, QUIT, "Select+Start held: exiting"),
+    (frozenset(("l", "r")), SECRET_HOLD_MS, SECRET, "L+R held: secret menu"),
+)
 
 # SDL GameController button and axis numbers (stable across SDL 2 releases).
 SDL_A, SDL_B, SDL_X, SDL_Y, SDL_BACK, SDL_GUIDE, SDL_START = 0, 1, 2, 3, 4, 5, 6
+SDL_L, SDL_R = 9, 10  # shoulder buttons
 SDL_DPAD = {11: (0, -1), 12: (0, 1), 13: (-1, 0), 14: (1, 0)}
 SDL_AXIS_LEFTX, SDL_AXIS_LEFTY = 0, 1
 
@@ -52,6 +62,14 @@ KEY_MOVES = {
     pygame.K_LEFT: (-1, 0), pygame.K_a: (-1, 0),
     pygame.K_RIGHT: (1, 0), pygame.K_d: (1, 0),
 }
+# In text mode (typing a name) these keys type instead of steering or
+# pausing. Arrows still move, Enter confirms, Backspace deletes, Esc cancels.
+TEXT_KEYS = {getattr(pygame, "K_" + c.lower()): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+TEXT_KEYS.update({getattr(pygame, "K_%d" % n): str(n) for n in range(10)})
+TEXT_KEYS.update({getattr(pygame, "K_KP%d" % n): str(n) for n in range(10)
+                  if hasattr(pygame, "K_KP%d" % n)})
+TEXT_KEYS.update({pygame.K_SPACE: " ", pygame.K_MINUS: "-", pygame.K_PERIOD: "."})
+
 KEY_ACTIONS = {
     pygame.K_RETURN: CONFIRM, pygame.K_KP_ENTER: CONFIRM,
     pygame.K_SPACE: PAUSE, pygame.K_p: PAUSE,
@@ -63,6 +81,8 @@ DEFAULT_JOYSTICK = {
     "confirm": [0, 1, 2, 3],   # face buttons
     "back": [6, 8],            # Select / Back on common layouts
     "pause": [7, 9],           # Start on common layouts
+    "l": [4],                  # shoulder buttons (only used for the L+R combo)
+    "r": [5],
     "hat": 0,
     "axis_x": 0,
     "axis_y": 1,
@@ -82,15 +102,17 @@ _DPAD_NAMES = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 
 
 class Action:
-    __slots__ = ("kind", "vec", "repeat", "source", "pads", "escape")
+    __slots__ = ("kind", "vec", "repeat", "source", "pads", "escape", "text")
 
-    def __init__(self, kind, vec=None, repeat=False, source="key", pads=0, escape=False):
+    def __init__(self, kind, vec=None, repeat=False, source="key", pads=0, escape=False,
+                 text=""):
         self.kind = kind
         self.vec = vec
         self.repeat = repeat
         self.source = source   # "key" or "pad"
         self.pads = pads       # connected pad count, for PAD_ADDED / PAD_REMOVED
         self.escape = escape   # BACK from the Esc key itself (quits from the main menu)
+        self.text = text       # the character, for TEXT
 
     def __repr__(self):
         return "Action(%s, %s%s, %s)" % (self.kind, self.vec, " repeat" if self.repeat else "",
@@ -153,7 +175,7 @@ def _mapping(raw, base):
     m = dict(base)
     if not isinstance(raw, dict):
         return m
-    for key in ("confirm", "back", "pause"):
+    for key in ("confirm", "back", "pause", "l", "r"):
         if key in raw:
             m[key] = _int_list(raw[key], base[key])
     for key in ("hat", "axis_x", "axis_y"):
@@ -209,9 +231,9 @@ class Pad:
         self.axes = [0.0, 0.0]
         self.stick = None
         self.hat = (0, 0)
-        self.held = set()                      # "back" / "pause" for the exit chord
-        self.chord_since = None
-        self.chord_fired = False
+        self.held = set()                      # "back", "pause", "l", "r" for CHORDS
+        self.chord_since = {}                  # chord action -> time it started
+        self.chord_fired = set()
 
 
 class InputManager:
@@ -223,6 +245,7 @@ class InputManager:
             policy = "ignore" if (config.on_batocera() if batocera is None else batocera) else "allow"
         self.ignore_keyboard_with_pad = policy == "ignore"
         self.pads = {}
+        self.text_mode = False     # set by the app while a name is being typed
         self._held = None          # (source key, vec, source, next repeat time)
         self._last = {}            # (kind, vec) -> time, for de-duplication
         self._sdl = None
@@ -332,11 +355,12 @@ class InputManager:
                 self._held = (key, vec, source, now + REPEAT_INTERVAL_MS)
                 out.append(Action(MOVE, vec, repeat=True, source=source))
         for pad in self.pads.values():
-            if pad.chord_since is not None and not pad.chord_fired and \
-                    now - pad.chord_since >= CHORD_HOLD_MS:
-                pad.chord_fired = True
-                log.info("Select+Start held: exiting")
-                out.append(Action(QUIT, source="pad"))
+            for _buttons, hold, kind, message in CHORDS:
+                since = pad.chord_since.get(kind)
+                if since is not None and kind not in pad.chord_fired and now - since >= hold:
+                    pad.chord_fired.add(kind)
+                    log.info(message)
+                    out.append(Action(kind, source="pad"))
         return out
 
     # -- helpers -----------------------------------------------------------
@@ -358,9 +382,16 @@ class InputManager:
             self._held = None
 
     def _key_down(self, event, out):
+        mod = getattr(event, "mod", 0)
+        if event.key == pygame.K_a and mod & pygame.KMOD_CTRL and mod & pygame.KMOD_SHIFT:
+            out.append(Action(SECRET, source="key"))  # Ctrl+Shift+A
+            return
         if self.pads and self.ignore_keyboard_with_pad and event.key != pygame.K_ESCAPE:
             return  # see module docstring: avoid duplicate pad + key input
-        if event.key in KEY_MOVES:
+        if self.text_mode and event.key in TEXT_KEYS:
+            # Not de-duplicated: typing the same letter twice quickly is real.
+            out.append(Action(TEXT, source="key", text=TEXT_KEYS[event.key]))
+        elif event.key in KEY_MOVES:
             self._press(out, ("key", event.key), KEY_MOVES[event.key], "key")
         elif event.key in KEY_ACTIONS:
             self._emit(out, KEY_ACTIONS[event.key], source="key")
@@ -368,18 +399,20 @@ class InputManager:
                 out[-1].escape = True
 
     def _button(self, pad, out, logical, down):
-        """Shared handling for back/pause buttons (they also form the exit chord)."""
+        """Buttons that are part of a chord: back/pause also act on their own;
+        the shoulders do nothing alone."""
         if down:
             pad.held.add(logical)
-            self._emit(out, BACK if logical == "back" else PAUSE)
+            if logical in ("back", "pause"):
+                self._emit(out, BACK if logical == "back" else PAUSE)
         else:
             pad.held.discard(logical)
-        if {"back", "pause"} <= pad.held:
-            if pad.chord_since is None:
-                pad.chord_since = self.clock()
-        else:
-            pad.chord_since = None
-            pad.chord_fired = False
+        for buttons, _hold, kind, _message in CHORDS:
+            if buttons <= pad.held:
+                pad.chord_since.setdefault(kind, self.clock())
+            else:
+                pad.chord_since.pop(kind, None)
+                pad.chord_fired.discard(kind)
 
     def _controller_event(self, pad, event, out):
         iid = pad.instance_id
@@ -406,6 +439,10 @@ class InputManager:
             self._button(pad, out, "back", down)
         elif b == SDL_START:
             self._button(pad, out, "pause", down)
+        elif b == SDL_L:
+            self._button(pad, out, "l", down)
+        elif b == SDL_R:
+            self._button(pad, out, "r", down)
 
     def _joystick_event(self, pad, event, out):
         m = pad.mapping
@@ -444,6 +481,10 @@ class InputManager:
                 self._button(pad, out, "back", down)
             elif b in m["pause"]:
                 self._button(pad, out, "pause", down)
+            elif b in m["l"]:
+                self._button(pad, out, "l", down)
+            elif b in m["r"]:
+                self._button(pad, out, "r", down)
 
     def _stick(self, pad, out):
         new = stick_direction(pad.axes[0], pad.axes[1], pad.stick,

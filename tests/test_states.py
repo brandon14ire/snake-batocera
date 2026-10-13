@@ -9,8 +9,9 @@ import pygame
 
 from snake_game import input as inp
 from snake_game import audio, layout, rules, screens, states, storage, theme
+from snake_game.leaderboard import Leaderboard
 
-DOWN, UP = (0, 1), (0, -1)
+DOWN, UP, LEFT, RIGHT = (0, 1), (0, -1), (-1, 0), (1, 0)
 
 
 def act(kind, vec=None, source="pad", repeat=False, pads=0, escape=False):
@@ -52,8 +53,8 @@ class StatesTest(unittest.TestCase):
         m = self.menu()
         self.assertEqual(m.menu.current, "start")
         self.send(act(inp.MOVE, DOWN))
-        self.assertEqual(m.menu.current, "music")
-        self.send(act(inp.MOVE, DOWN, repeat=True), act(inp.MOVE, DOWN))
+        self.assertEqual(m.menu.current, "leaderboard")
+        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN, repeat=True), act(inp.MOVE, DOWN))
         self.assertEqual(m.menu.current, "start")  # wrapped
         self.send(act(inp.MOVE, UP))
         self.assertEqual(m.menu.current, "exit")
@@ -68,7 +69,7 @@ class StatesTest(unittest.TestCase):
 
     def test_music_toggle(self):
         m = self.menu()
-        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))
+        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))
         self.assertFalse(self.session.music)
         self.assertEqual(m.labels()["music"], "Music: Off")
         self.draw()
@@ -286,6 +287,7 @@ class ProgressionTest(unittest.TestCase):
         self.assertTrue(s.music)
         s.to_menu()
         s.state.handle(act(inp.MOVE, DOWN))
+        s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.CONFIRM))
         self.assertFalse(self.sound.music_on)
         self.assertEqual(self.store.load_settings(), {"music": False})
@@ -306,7 +308,11 @@ class ProgressionTest(unittest.TestCase):
         self.assertEqual(self.sound.played,
                          ["turn", "turn", "select", "turn", "eat", "gameover"])
         s.state.update(states.DEATH_HOLD_SECONDS)
-        self.assertEqual(self.sound.played[-1], "newbest")  # 10 beats the empty best
+        picker = s.state
+        self.assertIsInstance(picker, states.PlayerSelectState)
+        picker.handle(act(inp.MOVE, DOWN))   # New player -> Don't save
+        picker.handle(act(inp.CONFIRM))
+        self.assertEqual(self.sound.played[-3:], ["turn", "select", "newbest"])  # 10 > 0
 
     def test_no_new_best_sound_below_best(self):
         self.store.save_best(500)
@@ -345,6 +351,318 @@ class ProgressionTest(unittest.TestCase):
         self.eat(play)
         self.assertEqual(set(play.flash), {"score"})  # only once per game
         self.assertEqual(s.best, 30)
+
+
+class LeaderboardFlowTest(unittest.TestCase):
+    """Dying with a score asks "Who played?", then saves under that name."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.store = storage.Store(self.tmp)
+        self.sound = audio.SilentAudio()
+        self.s = self.session()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def session(self):
+        return states.Session(store=self.store, audio=self.sound,
+                              rng_factory=lambda: random.Random(3))
+
+    def send(self, *actions):
+        for a in actions:
+            self.s.state.handle(a)
+        return self.s.state
+
+    def die(self, score):
+        """Play, die with `score`, and wait out the blink."""
+        self.s.new_game()
+        play = self.s.state
+        g = play.game
+        g.score = score
+        g.snake.clear()
+        g.snake.extend([(5, 5), (6, 5), (6, 4), (5, 4), (4, 4)])
+        g.direction = rules.LEFT
+        g.food = (20, 10)
+        g.turn(UP)
+        play.update(1.0 / g.speed)
+        over = self.s.state
+        over.update(states.DEATH_HOLD_SECONDS)
+        return over
+
+    def type_name(self, name, entry=None):
+        entry = entry or self.s.state
+        for c in name:
+            entry.handle(inp.Action(inp.TEXT, source="key", text=c))
+        return entry
+
+    def saved(self):
+        return Leaderboard.from_json(self.store.load_leaderboard())
+
+    def test_first_player_types_a_name(self):
+        over = self.die(120)
+        picker = self.s.state
+        self.assertIsInstance(picker, states.PlayerSelectState)
+        self.assertEqual(picker.menu.items, [picker.NEW, picker.SKIP])
+        entry = self.send(act(inp.CONFIRM))                  # + New player
+        self.assertIsInstance(entry, states.NameEntryState)
+        self.type_name("anna", entry)
+        self.assertEqual(entry.name, "ANNA")
+        self.send(act(inp.CONFIRM, source="key"))            # Enter = Done
+        self.assertIs(self.s.state, over)
+        self.assertTrue(over.ready)
+        self.assertEqual(over.result.player.name, "ANNA")
+        self.assertEqual((over.result.rank, over.result.total), (1, 1))
+        p = self.saved().find("anna")
+        self.assertEqual((p.best, p.games), (120, 1))
+
+    def test_returning_player_is_preselected(self):
+        board = self.s.leaderboard
+        board.record("tom", 50)
+        board.record("anna", 300)  # most recent
+        self.die(200)
+        picker = self.s.state
+        self.assertEqual(picker.menu.current, "ANNA")
+        self.assertEqual(picker.menu.items[:2], ["ANNA", "TOM"])
+        over = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))  # TOM
+        self.assertTrue(over.personal_best)                 # 200 beats TOM's 50
+        self.assertEqual(over.stats()[1], 0)                # set in ink
+        self.assertEqual(self.saved().find("tom").best, 200)
+        self.assertEqual(len(self.saved().players), 2)
+        self.assertIn("newbest", self.sound.played)
+
+    def test_overall_best_includes_the_leaderboard(self):
+        board = Leaderboard()
+        board.record("anna", 300)
+        self.store.save_leaderboard(board.to_json())
+        self.assertEqual(self.session().best, 300)  # even with no highscore.json
+
+    def test_lower_score_keeps_personal_best(self):
+        board = Leaderboard()
+        board.record("anna", 300)
+        self.store.save_leaderboard(board.to_json())
+        self.s = self.session()
+        over = self.die(100)
+        self.send(act(inp.CONFIRM))                          # ANNA
+        p = self.saved().find("anna")
+        self.assertEqual((p.best, p.games), (300, 2))
+        stats, emphasis = over.stats()
+        self.assertEqual(stats[1], ("Personal best", "0300"))
+        self.assertEqual(stats[2], ("Rank of 1", "#1"))
+        self.assertIsNone(emphasis)
+
+    def test_typing_an_existing_name_uses_that_player(self):
+        self.s.leaderboard.record("anna", 300)
+        self.die(400)
+        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))     # + New player
+        self.type_name("Anna")
+        self.send(act(inp.PAUSE))                            # Start = Done
+        board = self.saved()
+        self.assertEqual(len(board.players), 1)
+        self.assertEqual((board.find("anna").best, board.find("anna").games), (400, 2))
+
+    def test_dont_save(self):
+        over = self.die(150)
+        self.send(act(inp.MOVE, UP), act(inp.CONFIRM))       # wraps to Don't save
+        self.assertIs(self.s.state, over)
+        self.assertIsNone(over.result)
+        self.assertEqual(self.saved().players, [])
+        self.assertEqual(over.stats()[0][0], ("New best", "0150"))  # global best still shown
+
+    def test_zero_score_skips_the_question(self):
+        over = self.die(0)
+        self.assertIs(self.s.state, over)
+        self.assertIsNone(over.result)
+
+    def test_on_screen_keyboard(self):
+        self.die(90)
+        entry = self.send(act(inp.CONFIRM))
+        self.assertEqual(entry.focused, "Q")                 # QWERTY, starting on Q
+        self.send(act(inp.CONFIRM))                          # pad A types the focused key
+        self.send(act(inp.MOVE, RIGHT), act(inp.CONFIRM))    # W
+        self.send(act(inp.MOVE, LEFT), act(inp.MOVE, LEFT))  # wraps to P
+        self.assertEqual(entry.focused, "P")
+        self.send(act(inp.MOVE, UP))
+        self.assertEqual(entry.focused, "0")
+        self.send(act(inp.CONFIRM))
+        self.assertEqual(entry.name, "QW0")
+        self.send(act(inp.BACK))                             # pad B deletes
+        self.assertEqual(entry.name, "QW")
+        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.MOVE, DOWN))
+        self.assertEqual(entry.focused, states.DELETE)       # bottom-right key
+        self.send(act(inp.MOVE, DOWN))                       # Done row
+        self.assertEqual(entry.focused, states.DONE)
+        self.send(act(inp.MOVE, UP))                         # back to the remembered column
+        self.assertEqual(entry.focused, states.DELETE)
+        self.send(act(inp.MOVE, LEFT), act(inp.CONFIRM))     # Space
+        self.assertEqual(entry.name, "QW ")
+        self.send(act(inp.CONFIRM))                          # no double spaces
+        self.assertEqual(entry.name, "QW ")
+        self.send(act(inp.MOVE, UP), act(inp.CONFIRM))       # L, above Space
+        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))  # Done
+        self.assertEqual(self.saved().find("QW L").best, 90)
+
+    def test_keyboard_is_qwerty(self):
+        letters = "".join(value for row in states.KEY_ROWS for _label, value in row
+                          if len(value) == 1 and value.isalpha())
+        self.assertEqual(letters, "QWERTYUIOPASDFGHJKLZXCVBNM")
+        self.assertTrue(all(len(row) == 10 for row in states.KEY_ROWS[:-1]))
+
+    def test_name_length_and_empty_done(self):
+        self.die(90)
+        entry = self.send(act(inp.CONFIRM))
+        self.send(act(inp.PAUSE))
+        self.assertIs(self.s.state, entry)
+        self.assertEqual(entry.message, "Type a name first")
+        self.type_name("ABCDEFGHIJKL")
+        self.assertEqual(entry.name, "ABCDEFGHIJ")
+        self.assertIn("at most", entry.message)
+
+    def test_back_returns_to_the_question(self):
+        self.die(90)
+        picker = self.s.state
+        entry = self.send(act(inp.CONFIRM))
+        self.type_name("X")
+        self.send(act(inp.BACK))                             # deletes X
+        self.assertIs(self.s.state, entry)
+        self.send(act(inp.BACK))                             # empty: back
+        self.assertIs(self.s.state, picker)
+        entry = self.send(act(inp.CONFIRM))
+        self.type_name("YZ")
+        self.send(inp.Action(inp.BACK, source="key", escape=True))  # Esc: back at once
+        self.assertIs(self.s.state, picker)
+
+    def test_leaderboard_screen(self):
+        for n in range(30):
+            self.s.leaderboard.record("p%d" % n, n * 10)
+        self.s.to_menu()
+        board = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))
+        self.assertIsInstance(board, states.LeaderboardState)
+        self.assertEqual(board.rows()[0][:3], (1, "P29", 290))
+        board.visible = 10
+        self.assertFalse(board.handle(act(inp.MOVE, UP)))   # already at the top
+        self.assertTrue(board.handle(act(inp.MOVE, DOWN)))
+        self.assertEqual(board.offset, 1)
+        for _ in range(50):
+            board.handle(act(inp.MOVE, DOWN))
+        self.assertEqual(board.offset, 20)                  # stops at the last page
+        self.assertIsInstance(self.send(act(inp.BACK, source="pad")), states.MenuState)
+        self.assertTrue(self.s.running)
+
+    # -- the secret menu ----------------------------------------------------
+    def open_secret(self, *players):
+        for name, score in players:
+            self.s.leaderboard.record(name, score)
+        self.s.save_leaderboard()
+        self.s.switch(states.LeaderboardState(self.s))
+        secret = self.send(act(inp.SECRET))
+        self.assertIsInstance(secret, states.SecretMenuState)
+        return secret
+
+    def test_secret_combo_only_works_on_the_leaderboard(self):
+        self.s.to_menu()
+        self.assertIsInstance(self.send(act(inp.SECRET)), states.MenuState)
+        self.s.new_game()
+        self.assertIsInstance(self.send(act(inp.SECRET)), states.PlayState)
+        board = states.LeaderboardState(self.s)
+        self.s.switch(board)
+        secret = self.send(act(inp.SECRET))
+        self.assertIsInstance(secret, states.SecretMenuState)
+        self.assertIs(self.send(act(inp.BACK)), board)       # B goes back
+
+    def test_rename_a_player(self):
+        secret = self.open_secret(("anna", 480), ("tom", 370))
+        self.assertEqual(secret.menu.items, ["ANNA", "TOM", secret.BACK])
+        options = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))   # TOM
+        self.assertIsInstance(options, states.PlayerOptionsState)
+        entry = self.send(act(inp.CONFIRM))                          # Rename
+        self.assertIsInstance(entry, states.NameEntryState)
+        self.assertEqual(entry.name, "TOM")                          # pre-filled
+        self.send(act(inp.BACK), act(inp.BACK), act(inp.BACK))      # delete it all
+        self.type_name("anna")
+        self.send(act(inp.CONFIRM, source="key"))
+        self.assertIs(self.s.state, entry)                           # taken: refused
+        self.assertEqual(entry.message, "ANNA is already a player")
+        for _ in range(4):
+            self.send(act(inp.BACK))
+        self.type_name("thomas")
+        back = self.send(act(inp.PAUSE))                             # Start = Done
+        self.assertIs(back, secret)
+        self.assertEqual(secret.message, "Renamed TOM to THOMAS")
+        self.assertEqual(secret.menu.current, "THOMAS")
+        saved = self.saved().find("thomas")
+        self.assertEqual((saved.best, saved.games), (370, 1))
+        self.assertIsNone(self.saved().find("tom"))
+
+    def test_remove_a_player_asks_first(self):
+        secret = self.open_secret(("anna", 480), ("tom", 370))
+        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))             # TOM
+        confirm = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))   # Remove
+        self.assertIsInstance(confirm, states.ConfirmRemoveState)
+        self.assertEqual(confirm.menu.current, "cancel")             # safe default
+        self.assertIs(self.send(act(inp.CONFIRM)), secret)           # Cancel
+        self.assertIsNotNone(self.saved().find("tom"))
+        self.send(act(inp.CONFIRM), act(inp.MOVE, DOWN), act(inp.CONFIRM))  # TOM -> Remove
+        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))             # Remove player
+        self.assertIs(self.s.state, secret)
+        self.assertEqual(secret.message, "Removed TOM")
+        self.assertEqual(secret.menu.items, ["ANNA", secret.BACK])
+        self.assertIsNone(self.saved().find("tom"))
+        self.assertEqual(len(self.session().leaderboard.players), 1)  # after a restart too
+
+    def test_secret_menu_back_and_cancel(self):
+        secret = self.open_secret(("anna", 480))
+        options = self.send(act(inp.CONFIRM))
+        self.assertIs(self.send(act(inp.MOVE, UP), act(inp.CONFIRM)), secret)  # Cancel
+        self.send(act(inp.CONFIRM))
+        self.assertIs(self.send(act(inp.BACK)), secret)
+        entry = self.send(act(inp.CONFIRM), act(inp.CONFIRM))       # Rename
+        self.send(inp.Action(inp.BACK, source="key", escape=True))   # Esc
+        self.assertIsInstance(self.s.state, states.PlayerOptionsState)
+        self.assertIsInstance(entry, states.NameEntryState)
+        self.send(act(inp.BACK))
+        board = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))     # Back to leaderboard
+        self.assertIsInstance(board, states.LeaderboardState)
+        del options
+
+    def test_secret_screens_draw(self):
+        pygame.font.init()
+        text = theme.Text(theme.Fonts())
+        surf = pygame.Surface((1280, 720))
+        lay = layout.Layout(1280, 720)
+        secret = self.open_secret(*[("p%d" % n, n) for n in range(15)])
+        secret.draw(surf, text, lay)
+        self.send(act(inp.CONFIRM)).draw(surf, text, lay)
+        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM)).draw(surf, text, lay)
+        self.send(act(inp.BACK))
+        empty = states.SecretMenuState(states.Session(), back=None)
+        empty.draw(surf, text, lay)
+
+    def test_screens_draw(self):
+        pygame.font.init()
+        text = theme.Text(theme.Fonts())
+        surf = pygame.Surface((1280, 720))
+        lay = layout.Layout(1280, 720)
+        for n in range(12):
+            self.s.leaderboard.record("player %d" % n, n)
+        self.die(50)
+        self.s.state.draw(surf, text, lay)                   # picker
+        entry = self.send(act(inp.MOVE, UP), act(inp.MOVE, UP), act(inp.CONFIRM))
+        self.assertIsInstance(entry, states.NameEntryState)
+        entry.draw(surf, text, lay)
+        self.type_name("NEW")
+        self.send(act(inp.PAUSE))
+        self.s.state.draw(surf, text, lay)                   # poster with the result
+        self.s.switch(states.LeaderboardState(self.s))
+        self.s.state.draw(surf, text, lay)
+
+    def test_saved_across_sessions(self):
+        self.die(70)
+        self.send(act(inp.CONFIRM))
+        self.type_name("SAM")
+        self.send(act(inp.CONFIRM, source="key"))
+        again = self.session()
+        self.assertEqual(again.leaderboard.find("sam").best, 70)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,30 @@
-"""Log setup, JSON files, the saved best score and settings.
+"""Log setup, JSON files, the saved best score, settings and the leaderboard.
 
 Saving never stops the game: a missing, corrupt or read-only file is logged
 and the game carries on with defaults.
+
+The leaderboard lives in an SQLite database (leaderboard.db). Python's
+sqlite3 module is part of the standard library but optional in minimal
+builds (possibly Batocera's), so without it, or if the database can't be
+opened, the leaderboard falls back to a JSON file.
 """
 
 import json
 import logging
 import os
+from contextlib import closing
+
+try:
+    import sqlite3
+except ImportError:  # Python built without sqlite: use the JSON file
+    sqlite3 = None
 
 log = logging.getLogger("snake")
 
 LOG_NAME = "snake.log"
 HIGHSCORE_NAME = "highscore.json"
+LEADERBOARD_NAME = "leaderboard.json"
+LEADERBOARD_DB_NAME = "leaderboard.db"
 SETTINGS_NAME = "settings.json"
 MAX_SCORE = 9999  # the header shows four digits
 
@@ -75,13 +88,64 @@ def write_json(path, data):
         return False
 
 
-class Store:
-    """The save directory: best score and the settings the game itself changes."""
+class LeaderboardDB:
+    """The leaderboard in SQLite: one row per player.
 
-    def __init__(self, directory):
+    Each save replaces the rows inside a single transaction, so a crash or
+    power cut leaves either the old leaderboard or the new one, never a mix.
+    A connection is opened per load or save (once per game), so no file is
+    held open while playing.
+    """
+
+    SCHEMA = ("CREATE TABLE IF NOT EXISTS players ("
+              "name TEXT PRIMARY KEY, "
+              "best INTEGER NOT NULL DEFAULT 0, "
+              "games INTEGER NOT NULL DEFAULT 0, "
+              "last_played REAL NOT NULL DEFAULT 0)")
+
+    def __init__(self, path):
+        self.path = path
+
+    def _connect(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        con = sqlite3.connect(self.path, timeout=5)
+        con.execute("PRAGMA synchronous = FULL")
+        con.execute(self.SCHEMA)
+        return con
+
+    def load(self):
+        """All players as the leaderboard's JSON shape (validated by the caller)."""
+        with closing(self._connect()) as con:
+            rows = con.execute("SELECT name, best, games, last_played FROM players").fetchall()
+        return {"players": [{"name": n, "best": b, "games": g, "last_played": t}
+                            for n, b, g, t in rows]}
+
+    def save(self, data):
+        rows = [(p["name"], int(p["best"]), int(p["games"]), float(p["last_played"]))
+                for p in data.get("players", [])]
+        with closing(self._connect()) as con:
+            with con:  # one transaction: commit on success, roll back on error
+                con.execute("DELETE FROM players")
+                con.executemany("INSERT INTO players (name, best, games, last_played) "
+                                "VALUES (?, ?, ?, ?)", rows)
+
+
+class Store:
+    """The save directory: best score, the settings the game itself changes,
+    and the leaderboard."""
+
+    def __init__(self, directory, use_sqlite=True):
         self.directory = directory
         self.highscore_path = os.path.join(directory, HIGHSCORE_NAME)
         self.settings_path = os.path.join(directory, SETTINGS_NAME)
+        self.leaderboard_path = os.path.join(directory, LEADERBOARD_NAME)
+        self.leaderboard_db_path = os.path.join(directory, LEADERBOARD_DB_NAME)
+        self.db = LeaderboardDB(self.leaderboard_db_path) if (use_sqlite and sqlite3) else None
+        self.import_pending = False  # leaderboard.json still to be moved into the database
+
+    @property
+    def leaderboard_backend(self):
+        return "sqlite" if self.db is not None else "json"
 
     def load_best(self):
         raw = read_json(self.highscore_path, {})
@@ -94,6 +158,60 @@ class Store:
 
     def save_best(self, best):
         return write_json(self.highscore_path, {"best": int(min(max(best, 0), MAX_SCORE))})
+
+    def load_leaderboard(self):
+        """The raw leaderboard (validated by Leaderboard.from_json).
+
+        From the database when possible. An empty database with an older
+        leaderboard.json next to it loads the JSON instead; the next save
+        moves it into the database and renames the file *.imported."""
+        if self.db is not None:
+            try:
+                data = self._load_db()
+            except sqlite3.Error as exc:
+                self._database_failed("read", exc)
+            else:
+                if data["players"] or not os.path.isfile(self.leaderboard_path):
+                    return data
+                self.import_pending = True
+                log.info("Importing %s into %s", self.leaderboard_path,
+                         self.leaderboard_db_path)
+        return read_json(self.leaderboard_path, {})
+
+    def save_leaderboard(self, data):
+        if self.db is not None:
+            try:
+                self.db.save(data)
+            except (sqlite3.Error, KeyError, TypeError, ValueError) as exc:
+                self._database_failed("save", exc)
+            else:
+                if self.import_pending:
+                    self.import_pending = False
+                    try:
+                        os.replace(self.leaderboard_path, self.leaderboard_path + ".imported")
+                    except OSError as exc:
+                        log.warning("Could not rename %s: %s", self.leaderboard_path, exc)
+                return True
+        return write_json(self.leaderboard_path, data)
+
+    def _load_db(self):
+        try:
+            return self.db.load()
+        except sqlite3.DatabaseError as exc:
+            if not os.path.isfile(self.db.path) or isinstance(exc, sqlite3.OperationalError):
+                raise
+            # Not a database any more (damaged storage): keep the file for
+            # inspection and start a fresh one rather than losing the game.
+            bad = self.db.path + ".corrupt"
+            log.warning("%s is damaged (%s); moved to %s, starting a new leaderboard",
+                        self.db.path, exc, bad)
+            os.replace(self.db.path, bad)
+            return self.db.load()
+
+    def _database_failed(self, what, exc):
+        log.warning("Leaderboard database %s failed (%s); using %s for this session",
+                    what, exc, self.leaderboard_path)
+        self.db = None
 
     def load_settings(self):
         """The raw settings dict (validated by config.validate_settings)."""
@@ -110,15 +228,23 @@ class Store:
 class MemoryStore:
     """A Store that keeps everything in memory (tests and screenshots)."""
 
-    def __init__(self, best=0, settings=None):
+    def __init__(self, best=0, settings=None, leaderboard=None):
         self.best = best
         self.settings = dict(settings or {})
+        self.leaderboard = leaderboard or {}
 
     def load_best(self):
         return self.best
 
     def save_best(self, best):
         self.best = best
+        return True
+
+    def load_leaderboard(self):
+        return self.leaderboard
+
+    def save_leaderboard(self, data):
+        self.leaderboard = data
         return True
 
     def load_settings(self):

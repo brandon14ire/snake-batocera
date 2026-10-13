@@ -178,6 +178,9 @@ class App:
             return
         if event.type in _EXPOSE_EVENTS:
             self.dirty = True
+        # Letter keys type while a name is being entered (instead of WASD
+        # steering, R restart, P pause).
+        self.input.text_mode = getattr(self.session.state, "wants_text", False)
         for action in self.input.process(event):
             self.dispatch(action)
 
@@ -308,6 +311,19 @@ def _window_size(value):
     return (1280, 720)
 
 
+def describe_leaderboard(store):
+    """Where the leaderboard is kept and how many players it has (loads it)."""
+    from .leaderboard import Leaderboard
+    count = len(Leaderboard.from_json(store.load_leaderboard()).players)
+    if store.leaderboard_backend == "sqlite":
+        where = "SQLite database %s" % store.leaderboard_db_path
+    else:
+        reason = "sqlite3 module not available" if storage.sqlite3 is None else \
+            "database unavailable"
+        where = "JSON file %s (%s)" % (store.leaderboard_path, reason)
+    return "%s, %d player%s" % (where, count, "" if count == 1 else "s")
+
+
 def info(out=print):
     """Diagnostics for the device checklist: nothing here opens a window."""
     out("Snake diagnostics")
@@ -323,6 +339,7 @@ def info(out=print):
     store = storage.Store(directory)
     out("  Settings    %s" % config.validate_settings(store.load_settings()))
     out("  Best score  %d" % store.load_best())
+    out("  Leaderboard %s" % describe_leaderboard(store))
     missing = [os.path.join(config.FONTS_DIR, f) for f in theme.FONT_FILES.values()]
     missing += [os.path.join(config.SOUNDS_DIR, n + ".wav")
                 for n in list(audio.EFFECTS) + [audio.MUSIC]]
@@ -397,6 +414,8 @@ def main(argv=None):
         perf = PERF_INTERVAL if (args.perf or settings["perf_log"]) else None
         app = App(display, screen=args.screen, crash_test=args.crash_test, controls=controls,
                   store=store, sound=sound, perf_interval=perf)
+        log.info("Leaderboard: %s, %d players", store.leaderboard_backend,
+                 len(app.session.leaderboard.players))
         _install_signal_handlers(app)
         try:
             app.run()

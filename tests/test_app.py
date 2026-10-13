@@ -118,6 +118,65 @@ class AppTest(unittest.TestCase):
         key(pygame.K_ESCAPE)
         self.assertFalse(app.running)
 
+    def test_dying_and_typing_a_name_on_the_keyboard(self):
+        app = main.App(self.display)
+        app.input.ignore_keyboard_with_pad = False
+        now = [0]
+        app.input.clock = lambda: now[0]
+
+        def key(k):
+            now[0] += 200  # a person's pace: past the de-duplication window
+            app.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=0))
+            app.handle(pygame.event.Event(pygame.KEYUP, key=k, mod=0))
+            return app.session.state
+        app.session.new_game()
+        play = app.session.state
+        g = play.game
+        g.score = 60
+        g.snake.clear()
+        g.snake.extend([(5, 5), (6, 5), (6, 4), (5, 4), (4, 4)])
+        g.direction = (-1, 0)
+        g.food = (20, 10)
+        g.turn((0, -1))
+        play.update(1.0 / g.speed)
+        app.session.state.update(states.DEATH_HOLD_SECONDS)
+        self.assertIsInstance(app.session.state, states.PlayerSelectState)
+        entry = key(pygame.K_RETURN)                    # + New player
+        self.assertIsInstance(entry, states.NameEntryState)
+        for k in (pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d):
+            key(k)                                      # letters, not steering
+        self.assertEqual(entry.name, "WASD")
+        over = key(pygame.K_RETURN)
+        self.assertIsInstance(over, states.GameOverState)
+        self.assertEqual(over.result.player.name, "WASD")
+        key(pygame.K_DOWN)                              # back to normal keys: menu moves
+        self.assertEqual(over.menu.current, "menu")
+
+    def test_secret_menu_combos(self):
+        app = main.App(self.display)
+        app.input.ignore_keyboard_with_pad = False
+        now = [0]
+        app.input.clock = lambda: now[0]
+
+        def key(k, mod=0):
+            now[0] += 200
+            app.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=mod))
+            app.handle(pygame.event.Event(pygame.KEYUP, key=k, mod=mod))
+            return app.session.state
+        key(pygame.K_DOWN)
+        self.assertIsInstance(key(pygame.K_RETURN), states.LeaderboardState)
+        secret = key(pygame.K_a, pygame.KMOD_LCTRL | pygame.KMOD_LSHIFT)
+        self.assertIsInstance(secret, states.SecretMenuState)
+        self.assertIsInstance(key(pygame.K_ESCAPE), states.LeaderboardState)
+        # Now on a controller: hold L and R for two seconds.
+        app.input.add_pad(inp.Pad(7, "Fake pad", "controller"))
+        for b in (inp.SDL_L, inp.SDL_R):
+            app.handle(pygame.event.Event(pygame.CONTROLLERBUTTONDOWN, instance_id=7, button=b))
+        now[0] += inp.SECRET_HOLD_MS
+        with self.assertLogs("snake", level="INFO"):
+            app.step(0.0)
+        self.assertIsInstance(app.session.state, states.SecretMenuState)
+
     def test_pad_chord_exits(self):
         app = main.App(self.display)
         now = [0]

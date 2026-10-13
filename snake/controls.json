@@ -8,6 +8,7 @@
     "'pads' overrides it for pads whose name contains the given text.",
     "List a pad-name fragment in 'force_joystick' to ignore SDL's mapping for it.",
     "Button numbers can be found with the 'evtest' or 'jstest' tools.",
+    "'l' and 'r' are the shoulder buttons, only used for the hidden L+R combo.",
     "'keyboard_with_pad': 'auto' ignores the keyboard (except Esc) while a pad is",
     "connected on Batocera only; 'ignore' or 'allow' force either behaviour."
   ],
@@ -20,6 +21,8 @@
     "confirm": [0, 1, 2, 3],
     "back": [6, 8],
     "pause": [7, 9],
+    "l": [4],
+    "r": [5],
     "hat": 0,
     "axis_x": 0,
     "axis_y": 1,

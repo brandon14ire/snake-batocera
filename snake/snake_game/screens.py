@@ -108,62 +108,49 @@ def _arrow(surf, lay, right_mid, colour):
     pygame.draw.line(surf, colour, (x - head, y + head), (x, y), t)
 
 
-def button_height(text, lay):
-    return 2 * lay.px(16) + text.font(800, lay.text_px(16)).get_height()
+def button_height(text, lay, compact=False):
+    """The design's button: 16px padding. Compact (secondary rows under a
+    primary button, where space is short) uses 10px."""
+    return 2 * lay.px(10 if compact else 16) + text.font(800, lay.text_px(16)).get_height()
 
 
-def draw_buttons(surf, text, lay, x, y, width, items, style="ground"):
-    """Stack (label, focused) buttons downwards from y; returns the bottom."""
-    btn_h = button_height(text, lay)
+def draw_buttons(surf, text, lay, x, y, width, items, style="ground", compact_from=None):
+    """Stack (label, focused) buttons downwards from y; returns the bottom.
+    Items from index `compact_from` on are compact."""
     gap = lay.px(10)
-    for label, focused in items:
+    for i, (label, focused) in enumerate(items):
+        btn_h = button_height(text, lay, compact_from is not None and i >= compact_from)
         draw_button(surf, text, lay, (x, y, width, btn_h), label, focused, style)
         y += btn_h + gap
     return y - gap
 
 
-def buttons_height(text, lay, count):
-    return count * button_height(text, lay) + (count - 1) * lay.px(10)
+def buttons_height(text, lay, count, compact_from=None):
+    return sum(button_height(text, lay, compact_from is not None and i >= compact_from)
+               for i in range(count)) + (count - 1) * lay.px(10)
 
 
-def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start game", True),)):
-    """Start screen. `menu` is a list of (label, focused) pairs, stacked
-    upwards from just above the controls strip."""
+def draw_frame(surf, text, lay, label, value, hints):
+    """The two-column frame shared by the start, leaderboard and player
+    screens: header (brand left, a label and value right), the left column's
+    rule, and the controls strip at the bottom of the left column.
+    Returns the strip's top edge."""
     surf.fill(theme.BG)
     w, h = lay.width, lay.height
     pad = lay.start_pad_x
     head_h = lay.start_header_h
 
-    # Header: brand left, BEST label + value right, sharing a baseline.
+    # Header: brand left, label + value right, sharing a baseline.
     render.draw_brand(surf, text, lay, pad, head_h // 2, 18)
     value_size = lay.text_px(18)
     baseline = head_h // 2 + text.font(800, value_size).get_ascent() // 2
-    v = text.draw(surf, fmt_score(best), (w - pad, baseline), 800, value_size, theme.INK,
+    v = text.draw(surf, value, (w - pad, baseline), 800, value_size, theme.INK,
                   tabular=True, anchor="baseright")
-    _label(text, surf, lay, "Best", (v.x - lay.px(12), baseline), anchor="baseright")
+    _label(text, surf, lay, label, (v.x - lay.px(12), baseline), anchor="baseright")
     _hrule(surf, lay, head_h - lay.rule, 0, w)
 
-    # Left column.
     left = lay.start_left
     _vrule(surf, lay, left.right - lay.rule, left.y, h)
-    x = left.x + pad
-    y = left.y + lay.px(40)
-    gap = lay.px(20)
-    k = _label(text, surf, lay, KICKER, (x, y), colour=theme.ACCENT_700, weight=600)
-    y = k.bottom + gap
-
-    hero_size = lay.px(136)
-    hero_font = text.font(800, hero_size)
-    line_h = int(hero_size * 0.86)
-    text.draw(surf, "Snake", (x - lay.px(6), y + (line_h - hero_font.get_height()) // 2),
-              800, hero_size, theme.INK, tracking=-0.045)
-    y += line_h + gap + lay.px(4)
-
-    body_size = lay.text_px(16)
-    body_line = int(body_size * 1.5)
-    for line in text.wrap(BLURB, 400, body_size, lay.px(340)):
-        text.draw(surf, line, (x, y + body_line // 2), 400, body_size, theme.INK, anchor="midleft")
-        y += body_line
 
     # Controls strip pinned to the bottom of the left column.
     label_size, value_size = lay.text_px(11), lay.text_px(14)
@@ -172,18 +159,58 @@ def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start ga
     strip_top = h - strip_h
     _hrule(surf, lay, strip_top, left.x, left.right - lay.rule)
     cell_w = (left.w - lay.rule) // 3
-    for i, (label, value) in enumerate(hints):
+    for i, (hint_label, hint_value) in enumerate(hints):
         cx = left.x + i * cell_w
         if i:
             _vrule(surf, lay, cx, strip_top, h)
         tx = cx + (pad if i == 0 else lay.px(20))
         ty = strip_top + lay.rule + lay.px(14)
-        lr = _label(text, surf, lay, label, (tx, ty))
-        text.draw(surf, value, (tx, lr.bottom + lay.px(4)), 600, value_size, theme.INK)
+        lr = _label(text, surf, lay, hint_label, (tx, ty))
+        text.draw(surf, hint_value, (tx, lr.bottom + lay.px(4)), 600, value_size, theme.INK)
+    return strip_top
 
-    # Menu buttons above the strip.
-    y = strip_top - lay.px(32) - buttons_height(text, lay, len(menu))
-    draw_buttons(surf, text, lay, x, y, lay.px(280), menu)
+
+def _intro(surf, text, lay, kicker, title, title_design, lines):
+    """Left-column kicker, display title (`title_design` design px; the hero
+    is 136) and body text; returns the bottom."""
+    title_size = lay.px(title_design)
+    left = lay.start_left
+    x = left.x + lay.start_pad_x
+    y = left.y + lay.px(40)
+    gap = lay.px(20)
+    k = _label(text, surf, lay, kicker, (x, y), colour=theme.ACCENT_700, weight=600)
+    y = k.bottom + gap
+
+    font = text.font(800, title_size)
+    line_h = int(title_size * 0.86)
+    # The design pulls the hero 6px left so the glyph's ink lines up.
+    nudge = lay.px(6.0 * title_design / 136)
+    text.draw(surf, title, (x - nudge, y + (line_h - font.get_height()) // 2),
+              800, title_size, theme.INK, tracking=-0.045)
+    y += line_h + gap + lay.px(4)
+
+    body_size = lay.text_px(16)
+    body_line = int(body_size * 1.5)
+    for paragraph in lines:
+        for line in text.wrap(paragraph, 400, body_size, lay.px(340)):
+            text.draw(surf, line, (x, y + body_line // 2), 400, body_size, theme.INK,
+                      anchor="midleft")
+            y += body_line
+    return y
+
+
+def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start game", True),)):
+    """Start screen. `menu` is a list of (label, focused) pairs, stacked
+    upwards from just above the controls strip."""
+    strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
+    _intro(surf, text, lay, KICKER, "Snake", 136, [BLURB])
+
+    # Menu buttons above the strip: the first (Start game) full size, the
+    # rest compact so four items fit under the blurb.
+    x = lay.start_left.x + lay.start_pad_x
+    compact = 1 if len(menu) > 3 else None
+    y = strip_top - lay.px(32) - buttons_height(text, lay, len(menu), compact)
+    draw_buttons(surf, text, lay, x, y, lay.px(280), menu, compact_from=compact)
 
     # Right column: demo board and caption.
     board = lay.demo_board
@@ -427,3 +454,242 @@ def draw_banner(surf, text, lay, message, detail=""):
     if detail:
         text.draw(surf, detail, (r.right + lay.px(12), cy), 400, size, theme.MUTED,
                   anchor="midleft")
+
+
+# -- leaderboard, "Who played?" and name entry -------------------------------
+PICKER_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Skip", "Don’t save"))
+PICKER_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Skip", "Don’t save"))
+ENTRY_KEY_HINTS = (("Type", "Keyboard"), ("Delete", "Backspace"), ("Done", "Enter"))
+ENTRY_PAD_HINTS = (("Type", "A"), ("Delete", "B"), ("Done", "Start"))
+SECRET_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Back", "Esc"))
+SECRET_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Back", "B"))
+BOARD_KEY_HINTS = (("Scroll", "Arrows"), ("Back", "Enter / Esc"), ("Join", "Finish a game"))
+BOARD_PAD_HINTS = (("Scroll", "D-pad / Stick"), ("Back", "A or B"), ("Join", "Finish a game"))
+
+
+def _right_area(lay):
+    """The right column's content box (inside its margins)."""
+    right = lay.start_right
+    inset = lay.px(48)
+    return pygame.Rect(right.x + inset, right.y + lay.px(40), right.w - 2 * inset,
+                       right.h - lay.px(40) - lay.px(40))
+
+
+def _more(surf, text, lay, label, pos, anchor):
+    _label(text, surf, lay, label, pos, colour=theme.ACCENT_700, anchor=anchor, weight=600)
+
+
+def draw_list_row(surf, text, lay, rect, label, value, focused, muted=False):
+    """A selectable list row: label flush left, a tabular value flush right.
+    Focused rows are the red primary with the focus ring, as buttons are."""
+    rect = pygame.Rect(rect)
+    size = lay.text_px(16)
+    if focused:
+        surf.fill(theme.ACCENT, rect)
+        pygame.draw.rect(surf, theme.ACCENT, rect.inflate(4 * lay.rule, 4 * lay.rule), lay.rule)
+        colour = value_colour = theme.BG
+    else:
+        pygame.draw.rect(surf, theme.DIVIDER, rect, lay.rule)
+        colour = theme.MUTED if muted else theme.INK
+        value_colour = theme.MUTED
+    text.draw(surf, label, (rect.x + lay.px(18), rect.centery), 800, size, colour,
+              anchor="midleft")
+    if value:
+        text.draw(surf, value, (rect.right - lay.px(18), rect.centery), 800, size, value_colour,
+                  tabular=True, anchor="midright")
+
+
+def list_window(count, focus, offset, visible):
+    """Scroll offset that keeps `focus` on screen (focus None: just clamp)."""
+    if focus is not None:
+        if focus < offset:
+            offset = focus
+        elif focus >= offset + visible:
+            offset = focus - visible + 1
+    return max(0, min(offset, max(0, count - visible)))
+
+
+def draw_player_select(surf, text, lay, score, seconds, players, actions, focus, offset, hints):
+    """"Who played?": pick a saved name, add a new one, or don't save.
+    Returns (offset, visible player rows)."""
+    return draw_choose_list(
+        surf, text, lay, ("Score", fmt_score(score)), "Round over", "Who played?",
+        ["Score %s in %s." % (fmt_score(score), fmt_time(seconds)),
+         "Choose your name to put this score on the leaderboard, or add a new player."],
+        "Save score as", players, actions, focus, offset, hints)
+
+
+def draw_secret_menu(surf, text, lay, players, actions, focus, offset, hints, message=""):
+    """The hidden player-management screen. Returns (offset, visible rows)."""
+    return draw_choose_list(
+        surf, text, lay, ("Players", "%d" % len(players)), "Secret menu", "Players",
+        ["Choose a player to rename or remove. Changes are saved straight away."],
+        "Leaderboard", players, actions, focus, offset, hints, message=message,
+        empty="The leaderboard is empty.")
+
+
+def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, players,
+                     actions, focus, offset, hints, message="", empty="No players yet."):
+    """A two-column screen with a scrolling list of (name, best) rows on the
+    right and `actions` (list of (label, muted)) pinned under it. `focus`
+    indexes the players, then the actions. Returns (offset, visible rows)."""
+    draw_frame(surf, text, lay, header[0], header[1], hints)
+    y = _intro(surf, text, lay, kicker, title, 80, lines)
+    if message:
+        _label(text, surf, lay, message, (lay.start_left.x + lay.start_pad_x, y + lay.px(16)),
+               colour=theme.ACCENT_700, weight=600)
+
+    area = _right_area(lay)
+    row_h = button_height(text, lay)
+    gap = lay.px(10)
+    # Pinned actions at the bottom of the column.
+    actions_top = area.bottom - len(actions) * (row_h + gap) + gap
+    for i, (label, muted) in enumerate(actions):
+        draw_list_row(surf, text, lay, (area.x, actions_top + i * (row_h + gap), area.w, row_h),
+                      label, "", focus == len(players) + i, muted)
+
+    k = _label(text, surf, lay, list_label, (area.x, area.y), weight=600)
+    top = k.bottom + lay.px(16)
+    bottom = actions_top - lay.px(36)
+    visible = max(1, (bottom - top + gap) // (row_h + gap))
+    offset = list_window(len(players), focus if focus < len(players) else None, offset, visible)
+    y = top
+    for i in range(offset, min(len(players), offset + visible)):
+        name, best = players[i]
+        draw_list_row(surf, text, lay, (area.x, y, area.w, row_h), name, fmt_score(best),
+                      i == focus)
+        y += row_h + gap
+    if not players:
+        text.draw(surf, empty, (area.x, top), 400, lay.text_px(16), theme.MUTED)
+    if offset > 0:
+        _more(surf, text, lay, "\u2191 More", (area.right, area.y), "topright")
+    if offset + visible < len(players):
+        _more(surf, text, lay, "\u2193 More", (area.right, y - gap + lay.px(8)), "topright")
+    surf.fill(theme.DIVIDER, (area.x, actions_top - lay.px(20), area.w, lay.rule))
+    return offset, visible
+
+
+def draw_name_entry(surf, text, lay, header, kicker, title, lines, name, max_len, key_rows,
+                    focus, message, hints):
+    """Name entry with an on-screen keyboard for controllers.
+
+    `header` is the (label, value) at the top right; `key_rows` is a list of
+    rows of (label, wide) keys; `focus` is (row, col). The last row is a
+    single full-width Done key."""
+    draw_frame(surf, text, lay, header[0], header[1], hints)
+    y = _intro(surf, text, lay, kicker, title, 80, lines)
+
+    # The name field: large type over a 2px rule, with a red caret.
+    left = lay.start_left
+    x = left.x + lay.start_pad_x
+    field_w = lay.px(340)
+    size = lay.px(40)
+    font = text.font(800, size)
+    top = y + lay.px(24)
+    caret_x = x
+    if name:
+        r = text.draw(surf, name, (x, top), 800, size, theme.INK, tracking=0.02)
+        caret_x = r.right + lay.px(4)
+    else:
+        _label(text, surf, lay, "Name", (x + lay.px(16), top + font.get_height() // 2),
+               anchor="midleft")
+    surf.fill(theme.ACCENT, (caret_x, top + lay.px(4), lay.px(4), font.get_height() - lay.px(8)))
+    rule_y = top + font.get_height() + lay.px(6)
+    surf.fill(theme.INK, (x, rule_y, field_w, lay.rule))
+    count = "%d/%d" % (len(name), max_len)
+    r = _label(text, surf, lay, count, (x + field_w, rule_y + lay.px(10)), anchor="topright")
+    if message:
+        _label(text, surf, lay, message, (x, rule_y + lay.px(10)), colour=theme.ACCENT_700,
+               weight=600)
+
+    # The keyboard: equal square-ish keys on a grid, Done across the bottom.
+    area = _right_area(lay)
+    k = _label(text, surf, lay, "Keyboard", (area.x, area.y), weight=600)
+    cols = max(len(row) for row in key_rows[:-1])
+    gap = lay.px(8)
+    key_w = (area.w - (cols - 1) * gap) // cols
+    key_h = min(key_w, button_height(text, lay))
+    y = k.bottom + lay.px(16)
+    for r_i, row in enumerate(key_rows):
+        if r_i == len(key_rows) - 1:
+            y += gap
+            draw_button(surf, text, lay, (area.x, y, cols * key_w + (cols - 1) * gap,
+                                          button_height(text, lay)),
+                        row[0][0], focus[0] == r_i)
+            break
+        for c_i, (label, _wide) in enumerate(row):
+            rect = pygame.Rect(area.x + c_i * (key_w + gap), y, key_w, key_h)
+            focused = focus == (r_i, c_i)
+            if focused:
+                surf.fill(theme.ACCENT, rect)
+                pygame.draw.rect(surf, theme.ACCENT, rect.inflate(4 * lay.rule, 4 * lay.rule),
+                                 lay.rule)
+            else:
+                pygame.draw.rect(surf, theme.DIVIDER, rect, lay.rule)
+            colour = theme.BG if focused else theme.INK
+            if label == "Space":
+                _space_glyph(surf, lay, rect, colour)
+                continue
+            key_size = lay.text_px(16) if len(label) == 1 else lay.text_px(11)
+            text.draw(surf, label, rect.center, 800, key_size, colour, anchor="center")
+        y += key_h + gap
+
+
+def _space_glyph(surf, lay, rect, colour):
+    """The space bar symbol: a bracket open at the top, drawn with lines."""
+    w, h, t = rect.w // 2, lay.px(6), max(2, lay.px(2))
+    x0, x1 = rect.centerx - w // 2, rect.centerx + w // 2
+    y = rect.centery + lay.px(3)
+    surf.fill(colour, (x0, y, x1 - x0, t))
+    surf.fill(colour, (x0, y - h, t, h + t))
+    surf.fill(colour, (x1 - t, y - h, t, h + t))
+
+
+def draw_leaderboard(surf, text, lay, best, rows, offset, hints):
+    """Every player ranked by best score, in a ruled table.
+
+    `rows` is a list of (rank, name, best, games). Returns (offset, visible)."""
+    strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
+    _intro(surf, text, lay, KICKER, "Leaderboard", 80,
+           ["Every player’s best score. Finish a game and choose your name to join, "
+            "or to beat your own best."])
+    x = lay.start_left.x + lay.start_pad_x
+    draw_buttons(surf, text, lay, x, strip_top - lay.px(32) - button_height(text, lay),
+                 lay.px(280), [("Back", True)])
+
+    area = _right_area(lay)
+    cols = [("#", 0), ("Player", lay.px(56)), ("Best", area.w - lay.px(170)),
+            ("Games", area.w - lay.px(64))]
+    head_y = area.y
+    for label, cx in cols:
+        _label(text, surf, lay, label, (area.x + cx, head_y), weight=600)
+    head_bottom = head_y + text.font(400, lay.text_px(11)).get_height() + lay.px(10)
+    surf.fill(theme.DIVIDER, (area.x, head_bottom, area.w, lay.rule))
+
+    if not rows:
+        text.draw(surf, "No scores yet. Finish a game to add your name.",
+                  (area.x, head_bottom + lay.px(24)), 400, lay.text_px(16), theme.MUTED)
+        return 0, 0
+    size = lay.text_px(16)
+    row_h = int(size * 2.4)
+    top = head_bottom + lay.rule
+    visible = max(1, (area.bottom - lay.px(28) - top) // row_h)
+    offset = list_window(len(rows), None, offset, visible)
+    y = top
+    for rank, name, score, games in rows[offset:offset + visible]:
+        cy = y + row_h // 2
+        lead = theme.ACCENT if rank == 1 else theme.INK
+        text.draw(surf, "%d" % rank, (area.x + cols[0][1], cy), 800, size, lead,
+                  tabular=True, anchor="midleft")
+        text.draw(surf, name, (area.x + cols[1][1], cy), 800, size, theme.INK, anchor="midleft")
+        text.draw(surf, fmt_score(score), (area.x + cols[2][1], cy), 800, size, lead,
+                  tabular=True, anchor="midleft")
+        text.draw(surf, "%d" % games, (area.x + cols[3][1], cy), 400, size, theme.MUTED,
+                  tabular=True, anchor="midleft")
+        y += row_h
+        surf.fill(theme.DIVIDER, (area.x, y - 1, area.w, max(1, lay.px(1))))  # .table row rule
+    if offset > 0:
+        _more(surf, text, lay, "↑ More", (area.right, head_y), "topright")
+    if offset + visible < len(rows):
+        _more(surf, text, lay, "↓ More", (area.x, y + lay.px(10)), "topleft")
+    return offset, visible

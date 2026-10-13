@@ -59,6 +59,8 @@ class Driver:
         self.visited.add(name)
         if isinstance(state, states.PlayState):
             self.play_input(state)
+        elif isinstance(state, states.LeaderboardState) and self.rng.random() < 0.02:
+            self.act(inp.SECRET)  # the hidden combo
         elif self.rng.random() < 0.05:
             self.menu_input(state)
         self.app.step(dt)
@@ -112,7 +114,7 @@ class Driver:
         elif r < 0.8:
             self.act(inp.CONFIRM)
         elif r < 0.9:
-            self.act(self.rng.choice((inp.BACK, inp.PAUSE, inp.RESTART)))
+            self.act(self.rng.choice((inp.BACK, inp.PAUSE, inp.RESTART, inp.SECRET)))
         else:
             self.act(inp.PAD_ADDED if self.rng.random() < 0.5 else inp.PAD_REMOVED, source="pad")
 
@@ -168,7 +170,7 @@ class SmokeTest(unittest.TestCase):
         for _ in range(20000):  # about 5.5 minutes of game time
             driver.frame()
         expected = {"MenuState", "PlayState", "PauseState", "PauseState:disconnected",
-                    "GameOverState"}
+                    "GameOverState", "PlayerSelectState", "NameEntryState", "LeaderboardState"}
         self.assertTrue(expected <= driver.visited, driver.visited)
         self.assertGreater(driver.games, 3)
         self.assertGreater(driver.deaths, 5)

@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "snake"))
 
 import pygame  # noqa: E402
 
+from snake_game import input as inp  # noqa: E402
 from snake_game import layout, rules, screens, states, theme  # noqa: E402
 
 DEMO_SNAKE = screens.DEMO_PLAY_PATH
@@ -83,12 +84,128 @@ def gameover(new_best=False, won=False, hold=False):
     return draw
 
 
+SAMPLE_PLAYERS = [("ANNA", 480, 12), ("TOM", 370, 9), ("GRANDAD", 260, 30), ("MIA", 210, 4),
+                  ("SAM 2", 150, 2), ("JO", 90, 6), ("ALEX", 40, 1)]
+
+
+def _with_players(session, players=SAMPLE_PLAYERS):
+    board = session.leaderboard
+    for i, (name, best, games) in enumerate(players):
+        p = board.add(name)
+        p.best, p.games, p.last_played = best, games, 100 - i
+    return session
+
+
+def _over(session):
+    p = _play(session)
+    p.game.over = True
+    over = states.GameOverState(session, p)
+    over.hold = 0
+    return over
+
+
+def picker(surf, text, lay):
+    session = _with_players(_session())
+    states.PlayerSelectState(session, _over(session)).draw(surf, text, lay)
+
+
+def picker_first(surf, text, lay):
+    session = _session()
+    states.PlayerSelectState(session, _over(session)).draw(surf, text, lay)
+
+
+def entry(surf, text, lay):
+    session = _session(1)
+    over = _over(session)
+    e = states.NameEntryState(session, back=None, on_done=over.finish, header=("Score", "0210"))
+    e.name, e.row, e.col = "GRAN", 1, 4
+    e.draw(surf, text, lay)
+
+
+def entry_message(surf, text, lay):
+    session = _session()
+    e = states.NameEntryState(session, back=None, on_done=_over(session).finish,
+                              header=("Score", "0210"))
+    e.row, e.message = 4, "Type a name first"
+    e.draw(surf, text, lay)
+
+
+def board(players):
+    def draw(surf, text, lay):
+        session = _with_players(_session(), players)
+        session.best = 480
+        states.LeaderboardState(session).draw(surf, text, lay)
+    return draw
+
+
+def gameover_named(surf, text, lay):
+    session = _with_players(_session())
+    over = _over(session)
+    over.play.game.score = 300
+    over.finish("TOM")  # TOM's best was 370: rank #2, not a personal best
+    over.draw(surf, text, lay)
+
+
+def gameover_named_best(surf, text, lay):
+    session = _with_players(_session())
+    over = _over(session)
+    over.play.game.score = 520
+    over.finish("TOM")  # beats TOM's 370 and ANNA's 480: rank #1
+    over.draw(surf, text, lay)
+
+
+def secret(surf, text, lay):
+    session = _with_players(_session(1))
+    menu = states.SecretMenuState(session, back=None)
+    menu.menu.focus = 1
+    menu.draw(surf, text, lay)
+
+
+def secret_options(surf, text, lay):
+    session = _with_players(_session(1))
+    menu = states.SecretMenuState(session, back=None)
+    menu.refresh(focus="TOM")
+    states.PlayerOptionsState(session, menu, "TOM").draw(surf, text, lay)
+
+
+def secret_confirm(surf, text, lay):
+    session = _with_players(_session(1))
+    menu = states.SecretMenuState(session, back=None)
+    menu.refresh(focus="TOM")
+    states.ConfirmRemoveState(session, menu, "TOM").draw(surf, text, lay)
+
+
+def secret_rename(surf, text, lay):
+    session = _with_players(_session(1))
+    menu = states.SecretMenuState(session, back=None)
+    options = states.PlayerOptionsState(session, menu, "TOM")
+    options.menu.focus = 0
+    options.handle(inp.Action(inp.CONFIRM, source="pad"))
+    session.state.message = "ANNA is already a player"
+    session.state.name = "ANNA"
+    session.state.draw(surf, text, lay)
+
+
+def secret_done(surf, text, lay):
+    session = _with_players(_session(1))
+    menu = states.SecretMenuState(session, back=None)
+    menu.refresh(focus="TOMMY", message="Renamed TOM to TOMMY")
+    menu.draw(surf, text, lay)
+
+
 SCREENS = {
     "start": start(0), "start_pad": start(1), "play": play, "play_flash": play_flash,
     "pause": pause(), "disconnected": pause(disconnected=True),
     "reconnected": pause(reconnected=True), "dying": gameover(hold=True),
     "gameover": gameover(), "gameover_best": gameover(new_best=True),
     "cleared": gameover(won=True),
+    "picker": picker, "picker_first": picker_first, "entry": entry,
+    "entry_message": entry_message, "leaderboard": board(SAMPLE_PLAYERS),
+    "leaderboard_long": board([("P%02d" % n, 1000 - 10 * n, n) for n in range(1, 31)]),
+    "leaderboard_empty": board([]), "gameover_named": gameover_named,
+    "gameover_named_best": gameover_named_best, "secret": secret,
+    "secret_options": secret_options, "secret_confirm": secret_confirm,
+    "secret_rename": secret_rename, "secret_done": secret_done,
 }
 
 

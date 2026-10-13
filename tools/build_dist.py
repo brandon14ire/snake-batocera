@@ -40,8 +40,8 @@ REQUIRED = [
 ] + ["assets/sounds/%s.wav" % n for n in
      ("eat", "turn", "select", "gameover", "newbest", "music")] + [
     "snake_game/%s.py" % m for m in
-    ("__init__", "audio", "config", "input", "layout", "main", "render", "rules", "screens",
-     "states", "storage", "theme")]
+    ("__init__", "audio", "config", "input", "layout", "leaderboard", "main", "render", "rules",
+     "screens", "states", "storage", "theme")]
 
 
 def excluded(name):
