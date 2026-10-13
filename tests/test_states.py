@@ -210,10 +210,8 @@ class StatesTest(unittest.TestCase):
     # -- control hints ------------------------------------------------------
     def test_hints_follow_last_device(self):
         self.assertIs(self.session.hints(), screens.PAD_HINTS)
-        self.assertEqual(self.session.pause_hint(), "Start to pause")
         self.assertTrue(self.session.note(act(inp.MOVE, UP, source="key")))
         self.assertIs(self.session.hints(), screens.KEYBOARD_HINTS)
-        self.assertEqual(self.session.pause_hint(), "Space to pause")
         self.assertFalse(self.session.note(act(inp.MOVE, UP, source="key")))
         self.session.note(act(inp.PAD_ADDED, pads=1))
         self.assertIs(self.session.hints(), screens.PAD_HINTS)
@@ -702,21 +700,23 @@ class LeaderboardFlowTest(unittest.TestCase):
         for name, score in players:
             self.s.leaderboard.record(name, score)
         self.s.save_leaderboard()
-        self.s.switch(states.LeaderboardState(self.s))
+        self.s.to_menu()
         secret = self.send(act(inp.SECRET))
         self.assertIsInstance(secret, states.SecretMenuState)
         return secret
 
-    def test_secret_combo_only_works_on_the_leaderboard(self):
-        self.s.to_menu()
-        self.assertIsInstance(self.send(act(inp.SECRET)), states.MenuState)
+    def test_secret_combo_only_works_on_the_main_menu(self):
+        self.s.switch(states.LeaderboardState(self.s))
+        self.assertIsInstance(self.send(act(inp.SECRET)), states.LeaderboardState)
         self.s.new_game()
         self.assertIsInstance(self.send(act(inp.SECRET)), states.PlayState)
-        board = states.LeaderboardState(self.s)
-        self.s.switch(board)
+        self.s.switch(states.SettingsState(self.s))
+        self.assertIsInstance(self.send(act(inp.SECRET)), states.SettingsState)
+        self.s.to_menu()
+        menu = self.s.state
         secret = self.send(act(inp.SECRET))
         self.assertIsInstance(secret, states.SecretMenuState)
-        self.assertIs(self.send(act(inp.BACK)), board)       # B goes back
+        self.assertIs(self.send(act(inp.BACK)), menu)        # B goes back to the menu
 
     def test_rename_a_player(self):
         secret = self.open_secret(("anna", 480), ("tom", 370))
@@ -769,8 +769,8 @@ class LeaderboardFlowTest(unittest.TestCase):
         self.assertIsInstance(self.s.state, states.PlayerOptionsState)
         self.assertIsInstance(entry, states.NameEntryState)
         self.send(act(inp.BACK))
-        board = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))     # Back to leaderboard
-        self.assertIsInstance(board, states.LeaderboardState)
+        menu = self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))      # Back to main menu
+        self.assertIsInstance(menu, states.MenuState)
         del options
 
     def test_secret_screens_draw(self):

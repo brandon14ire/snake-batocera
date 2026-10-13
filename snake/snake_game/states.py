@@ -74,14 +74,6 @@ class Session:
     def hints(self):
         return screens.PAD_HINTS if self.show_pad_hints else screens.KEYBOARD_HINTS
 
-    def pause_hint(self):
-        return "Start to pause" if self.show_pad_hints else "Space to pause"
-
-    def menu_hint(self):
-        if self.show_pad_hints:
-            return "A to choose · B for main menu"
-        return "Enter to choose · Esc for main menu"
-
     def picker_hints(self):
         return screens.PICKER_PAD_HINTS if self.show_pad_hints else screens.PICKER_KEY_HINTS
 
@@ -97,10 +89,6 @@ class Session:
     def board_hints(self):
         return screens.BOARD_PAD_HINTS if self.show_pad_hints else screens.BOARD_KEY_HINTS
 
-    def resume_hint(self):
-        return "Press Start to resume." if self.show_pad_hints else "Press Space to resume."
-
-    # -- settings and saves --------------------------------------------------
     @property
     def music(self):
         return self.audio.music_on
@@ -196,6 +184,11 @@ class MenuState:
             # pad-to-keyboard turns into Backspace, never quit the game.
             self.session.quit()
             return False
+        if k == inp.SECRET:
+            # Hold L+R for 2 s on a pad, or Ctrl+Shift+A. Not shown anywhere.
+            self.session.audio.play("newbest")
+            self.session.switch(SecretMenuState(self.session, back=self))
+            return True
         return k in (inp.PAD_ADDED, inp.PAD_REMOVED)
 
     def activate(self):
@@ -217,7 +210,6 @@ class MenuState:
     def draw(self, surf, text, lay):
         screens.draw_start(surf, text, lay, best=self.session.best, hints=self.session.hints(),
                            menu=self.menu.buttons(self.labels()),
-                           blurb=screens.BLURB if self.session.wrap else screens.BLURB_WALLS,
                            best_label="Best" if self.session.wrap else "Walls best")
 
 
@@ -226,14 +218,6 @@ class SettingsState:
     flips the focused option; changes are saved straight away."""
 
     BACK = "__back__"
-    DESCRIPTIONS = {
-        "wrap": ("On: leave one side of the board and come back in on the opposite side. "
-                 "Off: the edges are walls, and hitting one ends the game. "
-                 "Each has its own leaderboard and best score. Applies from the next game."),
-        "music": "Background music in the menus and during play.",
-        BACK: "Back to the main menu.",
-    }
-
     def __init__(self, session):
         self.session = session
         self.menu = Menu(["wrap", "music", self.BACK], audio=session.audio)
@@ -274,8 +258,7 @@ class SettingsState:
 
     def draw(self, surf, text, lay):
         screens.draw_settings(surf, text, lay, self.session.best, self.options(),
-                              [("Back", True)], self.menu.focus, self.session.settings_hints(),
-                              self.DESCRIPTIONS[self.menu.current])
+                              [("Back", True)], self.menu.focus, self.session.settings_hints())
 
 
 class PlayState:
@@ -338,15 +321,11 @@ class PlayState:
         self._shown_second = second
         return changed
 
-    def draw(self, surf, text, lay, head=theme.ACCENT, footer=None, hint=None,
-             show_board=True):
+    def draw(self, surf, text, lay, head=theme.ACCENT, show_board=True):
         g = self.game
-        if footer is None:
-            footer = screens.WRAP_HINT if g.wrap else screens.WALL_HINT
         screens.draw_play(surf, text, lay, path=list(g.snake), food=g.food, score=g.score,
                           best=self.session.best, seconds=g.elapsed,
-                          pause_hint=self.session.pause_hint() if hint is None else hint,
-                          footer=footer, flash=tuple(self.flash), head=head,
+                          flash=tuple(self.flash), head=head,
                           show_board=show_board, walls=not g.wrap)
 
 
@@ -400,12 +379,12 @@ class PauseState:
         # The game doesn't change while paused, so the dimmed board is kept
         # and only the dialog is redrawn as the focus moves.
         if self._under is None or self._under.get_size() != surf.get_size():
-            self.play.draw(surf, text, lay, hint="")
+            self.play.draw(surf, text, lay)
             screens.draw_backdrop(surf, lay)
             self._under = surf.copy()
         else:
             surf.blit(self._under, (0, 0))
-        screens.draw_dialog(surf, text, lay, "Paused", [self.session.resume_hint()],
+        screens.draw_dialog(surf, text, lay, "Paused", [],
                             self.menu.buttons(self.LABELS), backdrop=False)
         if self.disconnected:
             screens.draw_banner(surf, text, lay, "Controller disconnected.",
@@ -533,15 +512,12 @@ class GameOverState:
         g = self.play.game
         if not self.ready:
             head = theme.INK if self._blink % 2 == 0 else theme.ACCENT
-            self.play.draw(surf, text, lay, head=head, hint="")
+            self.play.draw(surf, text, lay, head=head)
             return
-        self.play.draw(surf, text, lay, footer=self.session.menu_hint(), hint="",
-                       show_board=False)
-        if g.won:
-            title, kicker = "Board cleared", "Every cell filled"
-        else:
-            title, kicker = "Game over", "Round over"
-        kicker += " \u00b7 " + MODE_LABELS[self.play.mode]
+        self.play.draw(surf, text, lay, show_board=False)
+        title = "Board cleared" if g.won else "Game over"
+        # The small label says which board and whose score: the result itself.
+        kicker = MODE_LABELS[self.play.mode]
         if self.result is not None:
             kicker += " \u00b7 " + self.result.player.name
         stats, best_cell = self.stats()
@@ -601,7 +577,7 @@ class PlayerSelectState:
     def draw(self, surf, text, lay):
         g = self.over.play.game
         self.offset, _visible = screens.draw_player_select(
-            surf, text, lay, g.score, g.elapsed, self.player_rows(), self.ACTIONS,
+            surf, text, lay, g.score, self.player_rows(), self.ACTIONS,
             self.menu.focus, self.offset, self.session.picker_hints())
 
 
@@ -630,19 +606,14 @@ class NameEntryState:
 
     wants_text = True  # the app puts the input layer in text mode
 
-    NEW_PLAYER_LINES = ["Up to %d letters or numbers. If the name is already on the "
-                        "leaderboard, the score goes to that player." % MAX_NAME]
-
     def __init__(self, session, back, on_done, name="", header=("Score", "0000"),
-                 kicker="New player", title="Your name", lines=None):
+                 title="Your name"):
         self.session = session
         self.back = back
         self.on_done = on_done
         self.name = name
         self.header = header
-        self.kicker = kicker
         self.title = title
-        self.lines = self.NEW_PLAYER_LINES if lines is None else lines
         self.row, self.col = START_KEY
         self.message = ""
 
@@ -720,8 +691,7 @@ class NameEntryState:
     def draw(self, surf, text, lay):
         rows = [[(label, False) for label, _value in row] for row in KEY_ROWS]
         col = min(self.col, len(KEY_ROWS[self.row]) - 1)
-        screens.draw_name_entry(surf, text, lay, self.header, self.kicker, self.title,
-                                self.lines, self.name, MAX_NAME, rows, (self.row, col),
+        screens.draw_name_entry(surf, text, lay, self.header, self.title, self.name, MAX_NAME, rows, (self.row, col),
                                 self.message, self.session.entry_hints())
 
 
@@ -763,33 +733,26 @@ class LeaderboardState:
             self.session.audio.play("select")
             self.session.to_menu()
             return True
-        if k == inp.SECRET:
-            # Hold L+R for 2 s on a pad, or Ctrl+Shift+A. Not shown anywhere.
-            self.session.audio.play("newbest")
-            self.session.switch(SecretMenuState(self.session, back=self))
-            return True
         return k in (inp.PAD_ADDED, inp.PAD_REMOVED)
 
     def update(self, dt):
         return False
 
     def draw(self, surf, text, lay):
-        label = MODE_LABELS[self.mode]
         self.offset, self.visible = screens.draw_leaderboard(
             surf, text, lay, self.session.bests[self.mode], self.rows(), self.offset,
             self.session.board_hints(),
             modes=[(MODE_LABELS[m], m == self.mode) for m in MODES],
-            empty="No %s scores yet. Play with edge wrap %s to add one." % (
-                label.lower(), "on" if self.mode == "wrap" else "off"))
+            empty="No scores yet.")
 
 
 class SecretMenuState:
-    """The hidden player manager, opened from the Leaderboard screen (hold
-    L+R for 2 seconds, or Ctrl+Shift+A). Lists every player; choosing one
-    offers Rename and Remove."""
+    """The hidden player manager, opened from the main menu (hold L+R for
+    2 seconds, or Ctrl+Shift+A). Lists every player; choosing one offers
+    Rename and Remove."""
 
     BACK = "__back__"
-    ACTIONS = [("Back to leaderboard", True)]
+    ACTIONS = [("Back to main menu", True)]
 
     def __init__(self, session, back, message=""):
         self.session = session
@@ -855,9 +818,7 @@ class PlayerOptionsState:
             if item == "rename":
                 self.session.switch(NameEntryState(
                     self.session, back=self, on_done=self.rename, name=self.name,
-                    header=("Player", self.name), kicker="Secret menu", title="Rename",
-                    lines=["Change %s\u2019s name. Their best score and games are kept." %
-                           self.name]))
+                    header=("Player", self.name), title="Rename"))
             elif item == "remove":
                 self.session.switch(ConfirmRemoveState(self.session, self.secret, self.name))
             else:
@@ -897,7 +858,7 @@ class PlayerOptionsState:
             else:
                 lines.append("%s: not played" % MODE_LABELS[mode])
         screens.draw_dialog(surf, text, lay, self.name, lines, self.menu.buttons(self.LABELS),
-                            kicker="Secret menu")
+)
 
 
 class ConfirmRemoveState:
@@ -939,7 +900,7 @@ class ConfirmRemoveState:
                      games, "" if games == 1 else "s"),
                  "This can\u2019t be undone."]
         screens.draw_dialog(surf, text, lay, "Remove %s?" % self.name, lines,
-                            self.menu.buttons(self.LABELS), kicker="Secret menu")
+                            self.menu.buttons(self.LABELS))
 
 
 def both_bests(player):

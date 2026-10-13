@@ -8,11 +8,6 @@ import pygame
 from . import config, render, theme
 
 LABEL_TRACKING = 0.08  # uppercase labels: letter-spacing .08em
-BLURB = "Eat to grow. Don’t bite yourself. The edges wrap around, so the board never ends."
-KICKER = "Arcade — No. 01"
-WRAP_HINT = "Edges wrap — leave one side, enter the opposite."
-BLURB_WALLS = "Eat to grow. Don’t bite yourself, and don’t hit the walls: the edges are solid."
-WALL_HINT = "Walls on — hitting an edge ends the game."
 
 # Sample data from Snake Game.dc.html, used until gameplay exists (Milestone 2).
 DEMO_PLAY_PATH = render.walk((18, 12), "R4U2R6U4R5", config.BOARD_COLS, config.BOARD_ROWS)
@@ -172,41 +167,28 @@ def draw_frame(surf, text, lay, label, value, hints):
     return strip_top
 
 
-def _intro(surf, text, lay, kicker, title, title_design, lines):
-    """Left-column kicker, display title (`title_design` design px; the hero
-    is 136) and body text; returns the bottom."""
-    title_size = lay.px(title_design)
+def _intro(surf, text, lay, title, title_design):
+    """The left column's display title (`title_design` design px; the hero
+    is 136); returns its bottom."""
     left = lay.start_left
     x = left.x + lay.start_pad_x
     y = left.y + lay.px(40)
-    gap = lay.px(20)
-    k = _label(text, surf, lay, kicker, (x, y), colour=theme.ACCENT_700, weight=600)
-    y = k.bottom + gap
-
+    title_size = lay.px(title_design)
     font = text.font(800, title_size)
     line_h = int(title_size * 0.86)
     # The design pulls the hero 6px left so the glyph's ink lines up.
     nudge = lay.px(6.0 * title_design / 136)
     text.draw(surf, title, (x - nudge, y + (line_h - font.get_height()) // 2),
               800, title_size, theme.INK, tracking=-0.045)
-    y += line_h + gap + lay.px(4)
-
-    body_size = lay.text_px(16)
-    body_line = int(body_size * 1.5)
-    for paragraph in lines:
-        for line in text.wrap(paragraph, 400, body_size, lay.px(340)):
-            text.draw(surf, line, (x, y + body_line // 2), 400, body_size, theme.INK,
-                      anchor="midleft")
-            y += body_line
-    return y
+    return y + line_h
 
 
 def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start game", True),),
-               blurb=BLURB, best_label="Best"):
+               best_label="Best"):
     """Start screen. `menu` is a list of (label, focused) pairs, stacked
     upwards from just above the controls strip."""
     strip_top = draw_frame(surf, text, lay, best_label, fmt_score(best), hints)
-    _intro(surf, text, lay, KICKER, "Snake", 136, [blurb])
+    _intro(surf, text, lay, "Snake", 136)
 
     # Menu buttons above the strip: the first (Start game) full size, the
     # rest compact so four items fit under the blurb.
@@ -223,10 +205,6 @@ def draw_start(surf, text, lay, best=480, hints=KEYBOARD_HINTS, menu=(("Start ga
     render.draw_rects(surf, board.topleft,
                       [render.food_rect(DEMO_START_FOOD, cell)]
                       + render.line_snake_rects(DEMO_START_PATH, lay.demo_cols, lay.demo_rows, cell))
-    cap_y = board.bottom + lay.rule + lay.px(16)
-    first = text.draw(surf, "LINE", (board.x, cap_y), 800, lay.text_px(11), theme.INK,
-                      tracking=LABEL_TRACKING)
-    _label(text, surf, lay, "Continuous ink stroke, red head", (first.right + lay.px(12), cap_y))
 
 
 def _stat_layout(text, lay, rect):
@@ -284,8 +262,8 @@ def play_layer(text, lay):
 
 
 def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
-              score=210, best=480, seconds=102, pause_hint="Space to pause",
-              footer=WRAP_HINT, flash=(), head=theme.ACCENT, show_board=True, walls=False):
+              score=210, best=480, seconds=102, flash=(), head=theme.ACCENT, show_board=True,
+              walls=False):
     """Gameplay screen. `flash` names header cells to highlight ("score",
     "best"); `head` recolours the snake's head (the death blink). With
     show_board=False the board area is left for an overlay (the poster)."""
@@ -300,10 +278,8 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
         _stat_value(surf, text, lay, hdr[key], value, colour, key in flash)
     if show_board:
         _draw_snake(surf, lay, path, food, head)
-    draw_footer(surf, text, lay, footer, pause_hint)
     if show_board and walls:
-        # Walls mode: a heavier ink frame says the edges are solid. Drawn
-        # after the footer, whose background would cover its bottom edge.
+        # Walls mode: a heavier ink frame says the edges are solid.
         t = lay.px(6)
         pygame.draw.rect(surf, theme.INK, lay.board.inflate(2 * t, 2 * t), t)
 
@@ -319,20 +295,6 @@ def _draw_snake(surf, lay, path, food, head):
     render.draw_rects(surf, board.topleft, rects)
     cue_rows, cue_cols = render.wrap_cues(path, cols, rows)
     render.draw_wrap_cues(surf, lay, board, cell, cue_rows, cue_cols)
-
-
-def draw_footer(surf, text, lay, left, right=""):
-    """Red tick + hint on the left, a second hint flush with the board's right edge."""
-    foot = lay.footer
-    surf.fill(theme.BG, foot)
-    size = lay.text_px(12)
-    tick_w, tick_h = lay.px(6), lay.px(14)
-    surf.fill(theme.ACCENT, (lay.margin_x, foot.centery - tick_h // 2, tick_w, tick_h))
-    text_x = lay.margin_x + tick_w + lay.px(10)
-    text.draw(surf, left, (text_x, foot.centery), 400, size, theme.MUTED, anchor="midleft")
-    if right:
-        text.draw(surf, right, (lay.board.right, foot.centery), 400, size, theme.MUTED,
-                  anchor="midright")
 
 
 def draw_backdrop(surf, lay):
@@ -364,7 +326,7 @@ def _shadow(lay, size):
     return _cached(("shadow", size, blur), make), blur, offset
 
 
-def draw_dialog(surf, text, lay, title, lines, items, kicker=None, backdrop=True):
+def draw_dialog(surf, text, lay, title, lines, items, backdrop=True):
     """A Modernist modal: backdrop, a surface panel at the top elevation, a
     flush-left title, body lines and full-width stacked buttons."""
     if backdrop:
@@ -373,10 +335,9 @@ def draw_dialog(surf, text, lay, title, lines, items, kicker=None, backdrop=True
     width = lay.px(360)
     title_size, body_size = lay.px(28), lay.text_px(14)
     body_line = int(body_size * 1.5)
-    kicker_h = text.font(600, lay.text_px(11)).get_height() + lay.px(8) if kicker else 0
     title_h = text.font(800, title_size).get_height()
     body_h = len(lines) * body_line
-    height = (pad + kicker_h + title_h + lay.px(8) + body_h + lay.px(16)
+    height = (pad + title_h + lay.px(8) + body_h + lay.px(16)
               + buttons_height(text, lay, len(items)) + pad)
     panel = pygame.Rect(0, 0, width, height)
     panel.center = (lay.board.centerx, lay.board.centery)
@@ -386,9 +347,6 @@ def draw_dialog(surf, text, lay, title, lines, items, kicker=None, backdrop=True
     surf.fill(theme.SURFACE, panel)
 
     x, y = panel.x + pad, panel.y + pad
-    if kicker:
-        r = _label(text, surf, lay, kicker, (x, y), colour=theme.ACCENT_700, weight=600)
-        y = r.bottom + lay.px(8)
     r = text.draw(surf, title, (x, y), 800, title_size, theme.INK, tracking=-0.015)
     y = r.bottom + lay.px(8)
     for line in lines:
@@ -520,41 +478,35 @@ def list_window(count, focus, offset, visible):
     return max(0, min(offset, max(0, count - visible)))
 
 
-def draw_player_select(surf, text, lay, score, seconds, players, actions, focus, offset, hints):
+def draw_player_select(surf, text, lay, score, players, actions, focus, offset, hints):
     """"Who played?": pick a saved name, add a new one, or don't save.
     Returns (offset, visible player rows)."""
-    return draw_choose_list(
-        surf, text, lay, ("Score", fmt_score(score)), "Round over", "Who played?",
-        ["Score %s in %s." % (fmt_score(score), fmt_time(seconds)),
-         "Choose your name to put this score on the leaderboard, or add a new player."],
-        "Save score as", players, actions, focus, offset, hints)
+    return draw_choose_list(surf, text, lay, ("Score", fmt_score(score)), "Who played?",
+                            players, actions, focus, offset, hints)
 
 
 def draw_secret_menu(surf, text, lay, players, actions, focus, offset, hints, message=""):
     """The hidden player-management screen. Returns (offset, visible rows)."""
-    return draw_choose_list(
-        surf, text, lay, ("Players", "%d" % len(players)), "Secret menu", "Players",
-        ["Choose a player to rename or remove. Changes are saved straight away."],
-        "Leaderboard", players, actions, focus, offset, hints, message=message,
-        empty="The leaderboard is empty.")
+    return draw_choose_list(surf, text, lay, ("Players", "%d" % len(players)), "Players",
+                            players, actions, focus, offset, hints, message=message,
+                            empty="No players yet.")
 
 
-def draw_settings(surf, text, lay, best, options, actions, focus, hints, description):
-    """Settings: (name, "On"/"Off") rows, a pinned Back, and a line about the
-    focused option."""
-    draw_choose_list(surf, text, lay, ("Best", fmt_score(best)), KICKER, "Settings",
-                     [description], "Options", options, actions, focus, 0, hints)
+def draw_settings(surf, text, lay, best, options, actions, focus, hints):
+    """Settings: (name, "On"/"Off") rows and a pinned Back."""
+    draw_choose_list(surf, text, lay, ("Best", fmt_score(best)), "Settings",
+                     options, actions, focus, 0, hints)
 
 
-def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, players,
-                     actions, focus, offset, hints, message="", empty="No players yet."):
+def draw_choose_list(surf, text, lay, header, title, players, actions, focus, offset, hints,
+                     message="", empty="No players yet."):
     """A two-column screen with a scrolling list of (name, best) rows on the
     right and `actions` (list of (label, muted)) pinned under it. `focus`
     indexes the players, then the actions. Returns (offset, visible rows)."""
     draw_frame(surf, text, lay, header[0], header[1], hints)
-    y = _intro(surf, text, lay, kicker, title, 80, lines)
+    y = _intro(surf, text, lay, title, 80)
     if message:
-        _label(text, surf, lay, message, (lay.start_left.x + lay.start_pad_x, y + lay.px(16)),
+        _label(text, surf, lay, message, (lay.start_left.x + lay.start_pad_x, y + lay.px(24)),
                colour=theme.ACCENT_700, weight=600)
 
     area = _right_area(lay)
@@ -566,9 +518,8 @@ def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, 
         draw_list_row(surf, text, lay, (area.x, actions_top + i * (row_h + gap), area.w, row_h),
                       label, "", focus == len(players) + i, muted)
 
-    k = _label(text, surf, lay, list_label, (area.x, area.y), weight=600)
-    top = k.bottom + lay.px(16)
-    bottom = actions_top - lay.px(36)
+    top = area.y
+    bottom = actions_top - lay.px(56)  # room for "More" above the divider
     visible = max(1, (bottom - top + gap) // (row_h + gap))
     offset = list_window(len(players), focus if focus < len(players) else None, offset, visible)
     y = top
@@ -580,22 +531,22 @@ def draw_choose_list(surf, text, lay, header, kicker, title, lines, list_label, 
     if not players:
         text.draw(surf, empty, (area.x, top), 400, lay.text_px(16), theme.MUTED)
     if offset > 0:
-        _more(surf, text, lay, "\u2191 More", (area.right, area.y), "topright")
+        _more(surf, text, lay, "\u2191 More", (area.right, area.y - lay.px(28)), "topright")
     if offset + visible < len(players):
         _more(surf, text, lay, "\u2193 More", (area.right, y - gap + lay.px(8)), "topright")
     surf.fill(theme.DIVIDER, (area.x, actions_top - lay.px(20), area.w, lay.rule))
     return offset, visible
 
 
-def draw_name_entry(surf, text, lay, header, kicker, title, lines, name, max_len, key_rows,
-                    focus, message, hints):
+def draw_name_entry(surf, text, lay, header, title, name, max_len, key_rows, focus, message,
+                    hints):
     """Name entry with an on-screen keyboard for controllers.
 
     `header` is the (label, value) at the top right; `key_rows` is a list of
     rows of (label, wide) keys; `focus` is (row, col). The last row is a
     single full-width Done key."""
     draw_frame(surf, text, lay, header[0], header[1], hints)
-    y = _intro(surf, text, lay, kicker, title, 80, lines)
+    y = _intro(surf, text, lay, title, 80)
 
     # The name field: large type over a 2px rule, with a red caret.
     left = lay.start_left
@@ -622,12 +573,11 @@ def draw_name_entry(surf, text, lay, header, kicker, title, lines, name, max_len
 
     # The keyboard: equal square-ish keys on a grid, Done across the bottom.
     area = _right_area(lay)
-    k = _label(text, surf, lay, "Keyboard", (area.x, area.y), weight=600)
     cols = max(len(row) for row in key_rows[:-1])
     gap = lay.px(8)
     key_w = (area.w - (cols - 1) * gap) // cols
     key_h = min(key_w, button_height(text, lay))
-    y = k.bottom + lay.px(16)
+    y = area.y
     for r_i, row in enumerate(key_rows):
         if r_i == len(key_rows) - 1:
             y += gap
@@ -689,9 +639,7 @@ def draw_leaderboard(surf, text, lay, best, rows, offset, hints, modes=(("Wrap",
     table under a Wrap | Walls switch. `rows` is a list of (rank, name,
     best, games). Returns (offset, visible)."""
     strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
-    _intro(surf, text, lay, KICKER, "Leaderboard", 80,
-           ["Every player\u2019s best score. Wrap and walls games have separate "
-            "leaderboards: switch between them with left and right."])
+    _intro(surf, text, lay, "Leaderboard", 80)
     x = lay.start_left.x + lay.start_pad_x
     draw_buttons(surf, text, lay, x, strip_top - lay.px(32) - button_height(text, lay),
                  lay.px(280), [("Back", True)])

@@ -59,8 +59,11 @@ class Driver:
         self.visited.add(name)
         if isinstance(state, states.PlayState):
             self.play_input(state)
-        elif isinstance(state, states.LeaderboardState) and self.rng.random() < 0.02:
-            self.act(inp.SECRET)  # the hidden combo
+        elif isinstance(state, states.MenuState) and self.rng.random() < 0.0005:
+            self.act(inp.SECRET)  # the hidden combo, on the main menu
+        elif isinstance(state, states.MenuState):
+            if self.rng.random() < 0.05:
+                self.main_menu(state)
         elif self.rng.random() < 0.05:
             self.menu_input(state)
         self.app.step(dt)
@@ -102,6 +105,15 @@ class Driver:
                     vec = (d[0] or self.rng.choice((-1, 1)), d[1] or self.rng.choice((-1, 1)))
                 self.act(inp.MOVE, vec)
 
+    def main_menu(self, menu):
+        """Pick a main-menu item (mostly Start game), move to it and choose it,
+        so every screen behind the menu gets visited."""
+        target = self.rng.choices(menu.menu.items, weights=(6, 2, 2, 1))[0]
+        while menu.menu.current != target and self.app.session.state is menu:
+            self.act(inp.MOVE, DOWN)
+            self.now += 200  # past the de-duplication window
+        self.act(inp.CONFIRM)
+
     def menu_input(self, state):
         if self.pads == 0 and self.rng.random() < 0.3:
             self.pads = 1
@@ -114,7 +126,7 @@ class Driver:
         elif r < 0.8:
             self.act(inp.CONFIRM)
         elif r < 0.9:
-            self.act(self.rng.choice((inp.BACK, inp.PAUSE, inp.RESTART, inp.SECRET)))
+            self.act(self.rng.choice((inp.BACK, inp.PAUSE, inp.RESTART)))
         else:
             self.act(inp.PAD_ADDED if self.rng.random() < 0.5 else inp.PAD_REMOVED, source="pad")
 
@@ -176,7 +188,7 @@ class SmokeTest(unittest.TestCase):
 
     def test_every_state_survives_scripted_play(self):
         app = make_app(self.display)
-        driver = Driver(app, seed=11)
+        driver = Driver(app, seed=5)
         for _ in range(20000):  # about 5.5 minutes of game time
             driver.frame()
         expected = {"MenuState", "PlayState", "PauseState", "PauseState:disconnected",

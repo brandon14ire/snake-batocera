@@ -166,11 +166,10 @@ class AppTest(unittest.TestCase):
             app.handle(pygame.event.Event(pygame.KEYDOWN, key=k, mod=mod))
             app.handle(pygame.event.Event(pygame.KEYUP, key=k, mod=mod))
             return app.session.state
-        key(pygame.K_DOWN)
-        self.assertIsInstance(key(pygame.K_RETURN), states.LeaderboardState)
+        self.assertIsInstance(app.session.state, states.MenuState)   # the main menu
         secret = key(pygame.K_a, pygame.KMOD_LCTRL | pygame.KMOD_LSHIFT)
         self.assertIsInstance(secret, states.SecretMenuState)
-        self.assertIsInstance(key(pygame.K_ESCAPE), states.LeaderboardState)
+        self.assertIsInstance(key(pygame.K_ESCAPE), states.MenuState)
         # Now on a controller: hold L and R for two seconds.
         app.input.add_pad(inp.Pad(7, "Fake pad", "controller"))
         for b in (inp.SDL_L, inp.SDL_R):

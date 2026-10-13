@@ -96,6 +96,8 @@ def _with_players(session, players=SAMPLE_PLAYERS):
         if i % 2 == 0:  # every other player has a walls score too
             p.scores["walls"] = [best // 3, max(1, games // 2)]
         p.last_played = 100 - i
+    for mode in session.bests:  # as if loaded at start-up
+        session.bests[mode] = max(session.bests[mode], board.top(mode))
     return session
 
 

@@ -108,7 +108,7 @@ added them, then run Update gamelists.
 | Pause / resume | Start | Space, P or Esc |
 | Back (resume from pause, leave game over) | B or Select | Esc or Backspace |
 | Restart | Pause menu → Restart | R |
-| Secret menu (on the Leaderboard screen) | Hold L + R for 2 seconds | Ctrl+Shift+A |
+| Secret menu (on the main menu) | Hold L + R for 2 seconds | Ctrl+Shift+A |
 | Quit | Main menu → Exit to Batocera, or hold Select+Start for half a second | Esc on the main menu, or Alt+F4 |
 | Type a name (after a game) | D-pad to a key, A types, B deletes, Start finishes | Type, Backspace deletes, Enter finishes, Esc goes back |
 
@@ -210,7 +210,7 @@ too ("Walls best" on the start screen when walls are on).
 
 ### Secret menu: rename or remove players
 
-On the **Leaderboard** screen, **hold L and R together for 2 seconds** on the
+On the **main menu**, **hold L and R together for 2 seconds** on the
 controller, or press **Ctrl+Shift+A** on a keyboard. Nothing on screen hints
 that it exists.
 
@@ -223,7 +223,7 @@ that it exists.
 - **Remove** asks "Remove TOM?" first, with **Cancel** selected, because it
   can't be undone.
 - Changes are saved immediately. B (or Esc) steps back; **Back to
-  leaderboard** leaves the menu.
+  main menu** leaves the menu.
 
 ### Where it's stored
 
