@@ -24,10 +24,10 @@ def _wrap_step(a, b, cols, rows):
     return None
 
 
-def line_snake_rects(path, cols, rows, cell):
+def line_snake_rects(path, cols, rows, cell, body=theme.INK):
     """Rectangles for the 1b 'Line' snake. path[0] is the head."""
     t, o = Layout.stroke(cell)
-    ink, red = theme.INK, theme.ACCENT
+    ink, red = body, theme.ACCENT
     out = []
     for a, b in zip(path, path[1:]):
         kind = _wrap_step(a, b, cols, rows)
@@ -59,6 +59,73 @@ def food_rect(food, cell):
 
 
 GOLDEN_BLINK_SECONDS = 1.0  # it blinks for its last second
+
+
+POWERUP_BLINK_SECONDS = 1.5
+
+
+def powerup_shapes(cell_xy, cell, kind, seconds_left):
+    """A pickup on the board: an ink tile (nearly a whole cell, so the
+    symbol reads from the sofa) with its symbol cut out in the ground
+    colour: Boost a fast-forward (two triangles pointing right), Slow an
+    hourglass. Returns (tile rect, [polygons]) in board pixels, or None on
+    blink "off" frames near the end."""
+    if seconds_left < POWERUP_BLINK_SECONDS and int(seconds_left * 8) % 2:
+        return None
+    inset = max(1, int(round(cell * 2 / 28)))
+    size = cell - 2 * inset
+    x0, y0 = cell_xy[0] * cell + inset, cell_xy[1] * cell + inset
+    tile = (x0, y0, size, size)
+    m = size * 0.22                       # margin inside the tile
+    left, right, top, bottom = x0 + m, x0 + size - m, y0 + m, y0 + size - m
+    mid_x, mid_y = x0 + size / 2.0, y0 + size / 2.0
+    if kind == "boost":
+        shapes = [[(left, top), (mid_x, mid_y), (left, bottom)],
+                  [(mid_x, top), (right, mid_y), (mid_x, bottom)]]
+    elif kind == "ghost":
+        shapes = [_ghost_outline(left, top, right, bottom)]
+    else:
+        shapes = [[(left, top), (right, top), (mid_x, mid_y)],
+                  [(mid_x, mid_y), (right, bottom), (left, bottom)]]
+    return tile, shapes
+
+
+def _ghost_outline(left, top, right, bottom):
+    """A little ghost: a round top, straight sides and a zig-zag hem."""
+    import math
+    cx = (left + right) / 2.0
+    r = (right - left) / 2.0
+    dome_y = top + r
+    pts = [(cx - r * math.cos(math.pi * i / 8), dome_y - r * math.sin(math.pi * i / 8))
+           for i in range(9)]                     # left -> over the top -> right
+    w = right - left
+    pts += [(right, bottom), (left + w * 0.75, bottom - w * 0.18), (cx, bottom),
+            (left + w * 0.25, bottom - w * 0.18), (left, bottom)]
+    return pts
+
+
+def ghost_eyes(cell_xy, cell):
+    """Two small eye squares for the ghost symbol (board pixels)."""
+    drawn = powerup_shapes(cell_xy, cell, "ghost", 99.0)
+    (x, y, w, h), _shapes = drawn
+    e = max(2, int(round(w * 0.11)))
+    ey = int(round(y + h * 0.40))
+    return [(int(round(x + w * 0.38 - e / 2.0)), ey, e, e),
+            (int(round(x + w * 0.62 - e / 2.0)), ey, e, e)]
+
+
+def draw_powerup(surf, board, cell_xy, cell, kind, seconds_left):
+    drawn = powerup_shapes(cell_xy, cell, kind, seconds_left)
+    if drawn is None:
+        return
+    (x, y, w, h), shapes = drawn
+    ox, oy = board.topleft
+    surf.fill(theme.INK, (ox + x, oy + y, w, h))
+    for poly in shapes:
+        pygame.draw.polygon(surf, theme.BOARD, [(ox + px, oy + py) for px, py in poly])
+    if kind == "ghost":
+        for ex, ey, ew, eh in ghost_eyes(cell_xy, cell):
+            surf.fill(theme.INK, (ox + ex, oy + ey, ew, eh))
 
 
 def golden_rect(cell_xy, cell, fraction, seconds_left):
@@ -241,8 +308,9 @@ def _fill_wrapped(surf, board, rect, colour):
                 surf.fill(colour, piece)
 
 
-def draw_glide_snake(surf, board, cols, rows, cell, prev, cur, ate, t, head_colour):
+def draw_glide_snake(surf, board, cols, rows, cell, prev, cur, ate, t, head_colour,
+                     body=theme.INK):
     rects, head = glide_rects(prev, cur, ate, t, cols, rows, cell)
     for r in rects:
-        _fill_wrapped(surf, board, r, theme.INK)
+        _fill_wrapped(surf, board, r, body)
     _fill_wrapped(surf, board, head, head_colour)

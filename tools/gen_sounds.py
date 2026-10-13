@@ -206,8 +206,38 @@ def golden():
     return buf, 0.8
 
 
+def boost():
+    """Speed boost: a quick rising sweep."""
+    buf = silence(0.36)
+    tone(buf, 0.0, 0.30, freq("A4"), freq("A6"), wave_fn=soft_square, vol=0.35, decay=0.2)
+    tone(buf, 0.18, 0.16, freq("E6"), vol=0.15, decay=0.06)
+    return buf, 0.8
+
+
+def slow():
+    """Slow down: a soft falling sweep."""
+    buf = silence(0.5)
+    tone(buf, 0.0, 0.45, freq("E5"), freq("E3"), wave_fn=triangle, vol=0.5, decay=0.3)
+    return buf, 0.8
+
+
+def ghost():
+    """Ghost mode: a wobbly, hollow "woo" that rises and falls."""
+    buf = silence(0.6)
+    n = int(0.55 * RATE)
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        f = freq("A4") * (1 + 0.25 * math.sin(math.pi * t / 0.55)) * (1 + 0.03 * math.sin(2 * math.pi * 9 * t))
+        phase += f / RATE
+        env = min(1.0, t / 0.05) * min(1.0, (0.55 - t) / 0.15)
+        buf[i] += 0.4 * env * (0.7 * sine(phase) + 0.3 * sine(phase * 2))
+    return buf, 0.8
+
+
 SOUNDS = {"eat": eat, "turn": turn, "select": select, "gameover": gameover,
-          "newbest": newbest, "golden": golden, "music": music}
+          "newbest": newbest, "golden": golden, "boost": boost, "slow": slow, "ghost": ghost,
+          "music": music}
 
 
 def main():

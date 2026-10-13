@@ -268,6 +268,52 @@ def play_golden(fraction):
     return draw
 
 
+def play_powerups(effect):
+    def draw(surf, text, lay):
+        session = _session()
+        p = _play(session)
+        g = p.game
+        g.powerup, g.powerup_kind, g.powerup_left = (14, 10), "boost", 6.0
+        g.golden, g.golden_left = (20, 3), 4.0
+        g.effect, g.effect_left = effect, 3.6
+        p.draw(surf, text, lay)
+        if effect == "slow":  # show the other pickup too
+            g.powerup, g.powerup_kind = (14, 10), "slow"
+            p.draw(surf, text, lay)
+    return draw
+
+
+def play_ghost(surf, text, lay):
+    """Ghost mode with the snake crossing itself, and a ghost pickup."""
+    session = _session()
+    p = _play(session)
+    g = p.game
+    path = render.walk((12, 8), "R6U3L3D6R2", 32, 17)  # loops back over itself
+    g.snake.clear()
+    g.snake.extend(path)
+    g.prev_snake = list(path)
+    g.effect, g.effect_left = "ghost", 2.5
+    g.powerup, g.powerup_kind, g.powerup_left = (24, 4), "ghost", 6.0
+    p.draw(surf, text, lay)
+
+
+def play_maze(level, difficulty="easy", banner=True):
+    def draw(surf, text, lay):
+        session = _session()
+        session.mazes, session.difficulty = True, difficulty
+        p = states.PlayState(session, rng=__import__("random").Random(2))
+        g = p.game
+        g.score = 120
+        g.next_level_at = 0
+        g.food = (g.head[0] + 1, g.head[1])
+        while g.level < level:
+            g.score, g.next_level_at = g.next_level_at, 0
+            g._next_level()
+        p.level_banner = 2.0 if banner else 0.0
+        p.draw(surf, text, lay)
+    return draw
+
+
 SCREENS = {
     "start": start(0), "start_pad": start(1), "play": play, "play_flash": play_flash,
     "pause": pause(), "disconnected": pause(disconnected=True),
@@ -284,7 +330,9 @@ SCREENS = {
     "settings": settings(True), "settings_walls": settings(False),
     "start_walls": start_walls, "play_walls": play_walls, "play_glide": play_glide,
     "difficulty": difficulty, "play_golden": play_golden(1.0),
-    "play_golden_half": play_golden(0.5), "play_medium": play_board("medium"),
+    "play_golden_half": play_golden(0.5), "play_boost": play_powerups("boost"),
+    "play_slow": play_powerups("slow"), "play_ghost": play_ghost,
+    "maze_corners": play_maze(4), "maze_rooms_hard": play_maze(6, "hard", banner=False), "play_medium": play_board("medium"),
     "play_hard": play_board("hard"), "play_hard_walls": play_board("hard", wrap=False),
 }
 

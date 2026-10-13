@@ -177,6 +177,37 @@ used and a warning is written to the log.
   as its time runs out and blinks in its last second, then vanishes. Pausing
   stops its clock. There's only ever one at a time, and it doesn't add to the
   speed-up.
+- **Quick turns:** a turn never waits for the snake to finish crossing a cell
+  at its normal pace. Pressed a split second after the snake passed a cell
+  (up to 90 ms), it turns at that cell, as if you had pressed in time.
+  Pressed later, the snake hurries (up to twice as fast) to the next cell and
+  turns there. A turn takes effect about 30 ms after the press on average,
+  80 ms at most (it used to be up to 250 ms at the starting speed). The base
+  speed and the speed-up don't change.
+- **Mazes** (Settings → Mazes, off by default): you start on the open board,
+  and each level lasts a random 100–200 more points. Then a new layout of
+  obstacles appears (Posts, Bars, Corners, Columns, Rooms, then round again),
+  the snake goes back to its starting spot and length, and the game holds
+  still for a moment so you can see the new maze. Your score and speed carry
+  on. Obstacles are solid blocks that count as walls (even in Ghost mode).
+  The header shows the level, and "Level 2 · Bars" appears under the board
+  for a few seconds after each change. Every layout fits all three board
+  sizes and never blocks off part of the board.
+- **Power-ups:** each apple you eat also has a 15% chance of putting a pickup
+  on the board for 7 seconds (it blinks just before it goes). Boost, Slow and
+  Ghost are equally likely:
+  - **Boost** (a dark tile with ▶▶): the snake moves 1.6× faster for 6
+    seconds, and apples score **double** while it lasts.
+  - **Slow** (a dark tile with an hourglass): the snake moves at about half
+    speed for 6 seconds.
+  - **Ghost** (a dark tile with a little ghost): for 5 seconds the snake can
+    pass through its own body (walls still count), and its body is drawn
+    faded. If it wears off while you're still crossing yourself, it lasts
+    until you're untangled, so it never ends in an instant crash.
+
+  While one is running, the header shows its name and a bar that empties as
+  it wears off. Taking another pickup replaces the running effect. Pickups
+  don't grow the snake, and pausing stops their clocks.
 - The snake glides smoothly from cell to cell (Settings → Smooth movement).
   The rules still work cell by cell: a turn takes effect at the cell the head
   is moving into, exactly as it looks.
@@ -190,8 +221,8 @@ used and a warning is written to the log.
 - The best score is saved and shown on the start screen and in the header. A
   new best is marked in ink on the results screen, and the Best cell flashes at
   the moment you pass your old best.
-- Sound effects play for turning, eating, golden apples, menus, game over and
-  a new best.
+- Sound effects play for turning, eating, golden apples, power-ups, menus,
+  game over and a new best.
   Background music can be switched on or off in Settings; the choice is
   remembered. If there is no audio device, the game runs silently.
 
@@ -270,20 +301,22 @@ dropped.
   that was the only mode then.
 ## Settings
 
-**Main menu → Settings** has three switches. Move to one and press A (or Enter),
+**Main menu → Settings** has five switches. Move to one and press A (or Enter),
 or push left/right, to flip it. Changes are saved straight away.
 
 | Setting | On | Off |
 |---|---|---|
 | Edge wrap | Leaving one side brings you back on the opposite side (the original rule) | The edges are walls; hitting one ends the game. Applies from the next game |
 | Smooth movement | The snake glides between cells | It moves a cell at a time. Turn this off if the game stutters on a slow machine: gliding redraws the screen every frame |
+| Power-ups | Golden apples and every pickup (Boost, Slow, Ghost) appear | Only normal apples: classic Snake. One switch for all of them. Applies from the next game |
+| Mazes | Obstacle layouts that change every 100–200 points | The open board (the default). Applies from the next game |
 | Music | Background music plays | Silence (sound effects still play) |
 
 Both are stored, with the options below, in `settings.json` in the save
 folder. The file can also be edited by hand:
 
 ```json
-{ "render_height": 1080, "safe_margin": 0.0, "music": true, "wrap": true, "smooth": true, "difficulty": "easy", "perf_log": false }
+{ "render_height": 1080, "safe_margin": 0.0, "music": true, "wrap": true, "smooth": true, "extras": true, "mazes": false, "difficulty": "easy", "perf_log": false }
 ```
 
 - `render_height`: `1080` (default) or `720`. The game draws at this height and
@@ -296,6 +329,10 @@ folder. The file can also be edited by hand:
   this.
 - `smooth`: `true` (default) or `false`. The Smooth movement switch in Settings
   writes this.
+- `extras`: `true` (default) or `false`. The Power-ups switch in Settings
+  writes this.
+- `mazes`: `false` (default) or `true`. The Mazes switch in Settings writes
+  this.
 - `difficulty`: `"easy"` (default), `"medium"` or `"hard"`: the last choice on
   the Difficulty screen.
 - `perf_log`: `true` logs frame statistics to `snake.log` every 10 seconds,

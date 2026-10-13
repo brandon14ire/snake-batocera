@@ -6,6 +6,7 @@ The same driver powers tools/soak.py for long runs.
 
 import random
 import unittest
+import unittest.mock
 
 from tests import GAME_DIR  # noqa: F401  (sets up sys.path)
 
@@ -143,7 +144,7 @@ class Driver:
         hx, hy = g.head
         heading = g.turns[-1] if g.turns else g.direction
         wanted = []
-        target = g.golden or g.food  # a golden apple first, while it lasts
+        target = g.golden or g.powerup or g.food  # extras first, while they last
         if target:
             fx, fy = target
             if g.wrap:
@@ -158,7 +159,7 @@ class Driver:
                 if fy != hy:
                     wanted.append(DOWN if fy > hy else UP)
         wanted += [heading] + list(rules.DIRECTIONS)
-        body = set(list(g.snake)[:-1])
+        body = set(list(g.snake)[:-1]) | set(g.obstacles)
         for d in wanted:
             if d == rules.opposite(heading):
                 continue
@@ -227,6 +228,22 @@ class SmokeTest(unittest.TestCase):
         self.assertTrue(app.session.smooth or "SettingsState" in driver.visited)
         self.assertGreater(app.perf.total["redraws"], 3000)  # a redraw almost every frame
         self.assertGreater(driver.max_length, 5)
+
+    def test_mazes_survive_scripted_play(self):
+        """Mazes on: the bot plays through level changes."""
+        app = make_app(self.display)
+        driver = Driver(app, seed=3)
+        levels_seen = set()
+        # Short levels (20-40 points) so the bot's games reach a level change.
+        with unittest.mock.patch.object(rules, "LEVEL_POINTS_MIN", 20), \
+                unittest.mock.patch.object(rules, "LEVEL_POINTS_MAX", 40):
+            for _ in range(12000):
+                app.session.mazes = True  # the bot may visit Settings; keep mazes on
+                driver.frame()
+                state = app.session.state
+                if isinstance(state, states.PlayState) and state.game.mazes:
+                    levels_seen.add(state.game.level)
+        self.assertGreater(max(levels_seen), 1)
 
     def test_frame_stalls_do_not_skip_cells(self):
         """A long stall (e.g. the Pi busy) is capped, so the snake moves at

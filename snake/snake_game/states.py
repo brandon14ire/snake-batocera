@@ -7,12 +7,13 @@ draw(surf, text, lay) paints the whole screen.
 """
 
 from . import audio as audio_mod
-from . import config, rules, screens, storage, theme
+from . import config, levels, rules, screens, storage, theme
 from . import input as inp
 from .leaderboard import (MAX_NAME, MODE_LABELS, MODES, Leaderboard, clean_name, mode_for,
                           split_mode)
 
 FLASH_SECONDS = 0.25      # score cell flash after eating
+LEVEL_BANNER_SECONDS = 3.0  # "Level 2 · Corners" under the board after a level change
 DEATH_HOLD_SECONDS = 0.9  # the frozen board blinks before the game-over poster
 BLINK_SECONDS = 0.15
 
@@ -38,6 +39,8 @@ class Session:
         self.wrap = settings["wrap"]  # edges wrap around (off: walls)
         self.difficulty = settings["difficulty"]  # board size, picked before each game
         self.smooth = settings["smooth"]  # the snake glides between cells
+        self.extras = settings["extras"]  # golden apples and power-ups
+        self.mazes = settings["mazes"]  # obstacle levels
         self._pad_count = pad_count
         self.rng_factory = rng_factory
         self.last_source = "pad"  # which kind of device the player last used
@@ -119,6 +122,16 @@ class Session:
         if difficulty != self.difficulty:
             self.difficulty = difficulty
             self.store.save_setting("difficulty", difficulty)
+
+    def toggle_mazes(self):
+        """Takes effect from the next game."""
+        self.mazes = not self.mazes
+        self.store.save_setting("mazes", self.mazes)
+
+    def toggle_extras(self):
+        """Takes effect from the next game."""
+        self.extras = not self.extras
+        self.store.save_setting("extras", self.extras)
 
     def toggle_smooth(self):
         self.smooth = not self.smooth
@@ -283,11 +296,13 @@ class SettingsState:
     BACK = "__back__"
     def __init__(self, session):
         self.session = session
-        self.menu = Menu(["wrap", "smooth", "music", self.BACK], audio=session.audio)
+        self.menu = Menu(["wrap", "smooth", "extras", "mazes", "music", self.BACK],
+                         audio=session.audio)
 
     def options(self):
         on = lambda flag: "On" if flag else "Off"  # noqa: E731
         return [("Edge wrap", on(self.session.wrap)), ("Smooth movement", on(self.session.smooth)),
+                ("Power-ups", on(self.session.extras)), ("Mazes", on(self.session.mazes)),
                 ("Music", on(self.session.music))]
 
     def toggle(self, item):
@@ -295,6 +310,10 @@ class SettingsState:
             self.session.toggle_wrap()
         elif item == "smooth":
             self.session.toggle_smooth()
+        elif item == "extras":
+            self.session.toggle_extras()
+        elif item == "mazes":
+            self.session.toggle_mazes()
         elif item == "music":
             self.session.toggle_music()
         self.session.audio.play("select")
@@ -331,7 +350,9 @@ class PlayState:
     def __init__(self, session, rng=None):
         self.session = session
         cols, rows = config.BOARD_SIZES[session.difficulty]
-        self.game = rules.Game(cols=cols, rows=rows, rng=rng, wrap=session.wrap)
+        self.game = rules.Game(cols=cols, rows=rows, rng=rng, wrap=session.wrap,
+                               extras=session.extras, mazes=session.mazes)
+        self.level_banner = 0.0  # seconds left showing "Level N" under the board
         self.mode = session.mode
         self.best_before = session.best
         self.flash = {}            # header cell -> seconds left
@@ -350,7 +371,9 @@ class PlayState:
         if k == inp.MOVE:
             if not action.repeat and self.game.turn(inp.resolve(action.vec, self.heading())):
                 self.session.audio.play("turn")
-            return False  # a queued turn shows up on the next move
+            # A queued turn shows up on the next move; a late turn has already
+            # redone this one, and update() (same frame) reports its events.
+            return False
         # Esc pauses too, but a pad's B/Select doesn't: only Start pauses
         # during play, so a stray face-button press can't interrupt a game.
         if k == inp.PAUSE or (k == inp.BACK and action.source == "key"):
@@ -379,6 +402,17 @@ class PlayState:
         if rules.GOLDEN in events:
             self.session.audio.play("golden")
             self.flash["score"] = FLASH_SECONDS
+        if rules.POWERUP in events:
+            self.session.audio.play(self.game.effect)  # "boost" or "slow"
+        if rules.EFFECT_END in events:
+            self.session.audio.play("turn")
+        if rules.LEVEL_UP in events:
+            self.session.audio.play("newbest")
+            self.level_banner = LEVEL_BANNER_SECONDS
+        if self.level_banner > 0:
+            self.level_banner -= dt
+            if self.level_banner <= 0:
+                changed = True  # take the notice away
         if self.game.score > self.session.best:
             if self.session.best == self.best_before > 0:
                 self.flash["best"] = FLASH_SECONDS  # the moment the old best falls
@@ -390,8 +424,10 @@ class PlayState:
         changed = changed or bool(events) or second != self._shown_second
         self._shown_second = second
         # Gliding: the snake is somewhere new every frame. The golden apple
-        # shrinks as its time runs out, so it animates too.
-        moving = dt > 0 and (self.session.smooth or self.game.golden is not None)
+        # shrinks, pickups blink and the effect bar empties, so they animate.
+        g = self.game
+        animating = (g.golden is not None or g.powerup is not None or g.effect is not None)
+        moving = dt > 0 and (self.session.smooth or animating)
         return changed or moving
 
     def draw(self, surf, text, lay, head=theme.ACCENT, show_board=True):
@@ -401,6 +437,12 @@ class PlayState:
                           flash=tuple(self.flash), head=head, size=(g.cols, g.rows),
                           golden=(g.golden, g.golden_fraction, g.golden_left)
                           if g.golden is not None else None,
+                          powerup=(g.powerup, g.powerup_kind, g.powerup_left)
+                          if g.powerup is not None else None,
+                          effect=(g.effect, g.effect_fraction) if g.effect else None,
+                          ghost=g.effect == rules.GHOST, obstacles=g.obstacles,
+                          level=(g.level, levels.layout_name(g.level)) if g.mazes else None,
+                          level_banner=self.level_banner > 0,
                           glide=(g.prev_snake, g.ate_last, g.progress) if self.session.smooth
                           else None,
                           show_board=show_board, walls=not g.wrap)

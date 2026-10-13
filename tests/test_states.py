@@ -15,6 +15,15 @@ from snake_game.leaderboard import Leaderboard
 DOWN, UP, LEFT, RIGHT = (0, 1), (0, -1), (-1, 0), (1, 0)
 
 
+def focus_on(menu_state, item):
+    """Move a menu's focus down to `item` (tests stay right when items are added)."""
+    for _ in range(len(menu_state.menu.items)):
+        if menu_state.menu.current == item:
+            return
+        menu_state.handle(act(inp.MOVE, (0, 1)))
+    raise AssertionError("no %r in %r" % (item, menu_state.menu.items))
+
+
 def act(kind, vec=None, source="pad", repeat=False, pads=0, escape=False):
     return inp.Action(kind, vec, repeat=repeat, source=source, pads=pads, escape=escape)
 
@@ -74,9 +83,10 @@ class StatesTest(unittest.TestCase):
         self.menu()
         settings = self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))
         self.assertIsInstance(settings, states.SettingsState)
-        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))  # Music
+        focus_on(settings, "music")
+        self.send(act(inp.CONFIRM))
         self.assertFalse(self.session.music)
-        self.assertEqual(settings.options()[2], ("Music", "Off"))
+        self.assertIn(("Music", "Off"), settings.options())
         self.draw()
         self.send(act(inp.MOVE, RIGHT))                        # left/right flips too
         self.assertTrue(self.session.music)
@@ -292,9 +302,8 @@ class ProgressionTest(unittest.TestCase):
         s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.CONFIRM))                       # Settings
-        s.state.handle(act(inp.MOVE, DOWN))
-        s.state.handle(act(inp.MOVE, DOWN))
-        s.state.handle(act(inp.CONFIRM))                       # Music
+        focus_on(s.state, "music")
+        s.state.handle(act(inp.CONFIRM))
         self.assertFalse(self.sound.music_on)
         self.assertEqual(self.store.load_settings(), {"music": False})
         self.sound = audio.SilentAudio()
@@ -347,6 +356,47 @@ class ProgressionTest(unittest.TestCase):
         self.assertEqual(g.score, rules.GOLDEN_POINTS)
         play.update(states.FLASH_SECONDS)
         self.assertFalse(play.update(0.01))                   # gone: quiet again
+
+    def test_ghost_mode_sound_and_faded_body(self):
+        s = self.session()
+        s.new_game()
+        play = s.state
+        g = play.game
+        hx, hy = g.head
+        g.powerup, g.powerup_kind, g.powerup_left = (hx + 1, hy), rules.GHOST, 7.0
+        g.food = (hx + 5, (hy + 3) % g.rows)
+        play.update(1.0 / g.speed)
+        self.assertEqual(self.sound.played[-1], "ghost")
+        pygame.font.init()
+        lay = layout.Layout(1280, 720)
+        surf = pygame.Surface((1280, 720))
+        play.update(1.0 / g.speed)                             # a full step: no glide
+        play.draw(surf, theme.Text(theme.Fonts()), lay)
+        board = lay.board_for(g.cols, g.rows)
+        tx, ty = g.snake[-1]
+        body = surf.get_at((board.x + tx * lay.cell + lay.cell // 2,
+                            board.y + ty * lay.cell + lay.cell // 2))[:3]
+        self.assertEqual(body, theme.GHOST)
+
+    def test_powerup_sounds_and_header_bar(self):
+        s = self.session()
+        s.smooth = False
+        s.new_game()
+        play = s.state
+        g = play.game
+        hx, hy = g.head
+        g.powerup, g.powerup_kind, g.powerup_left = (hx + 1, hy), rules.BOOST, 7.0
+        g.food = (hx + 5, (hy + 3) % g.rows)
+        play.update(1.0 / g.speed)
+        self.assertEqual(self.sound.played[-1], "boost")
+        self.assertEqual(g.effect, rules.BOOST)
+        self.assertTrue(play.update(0.01))                    # the bar empties: redraw
+        pygame.font.init()
+        play.draw(pygame.Surface((1280, 720)), theme.Text(theme.Fonts()),
+                  layout.Layout(1280, 720))
+        play.update(rules.EFFECT_SECONDS)
+        self.assertIsNone(g.effect)
+        self.assertEqual(self.sound.played[-1], "turn")      # a soft tick as it wears off
 
     def test_input_ignored_while_head_blinks(self):
         s = self.session()
@@ -426,8 +476,7 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(s.wrap)
         self.assertFalse(settings.handle(act(inp.MOVE, RIGHT, repeat=True)))
         self.assertFalse(s.wrap)
-        for _ in range(3):
-            settings.handle(act(inp.MOVE, DOWN))                  # ... Back
+        focus_on(settings, settings.BACK)
         self.assertFalse(settings.handle(act(inp.MOVE, RIGHT)))   # nothing to flip
         settings.handle(act(inp.CONFIRM))
         self.assertIsInstance(s.state, states.MenuState)
@@ -443,6 +492,52 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.store.load_settings(), {"smooth": False})
         self.assertFalse(self.session().smooth)                   # after a restart
 
+    def test_extra_food_items_switch(self):
+        s = self.session()
+        self.assertTrue(s.extras)
+        settings = self.open_settings(s)
+        settings.handle(act(inp.MOVE, DOWN))
+        settings.handle(act(inp.MOVE, DOWN))
+        self.assertEqual(settings.options()[2], ("Power-ups", "On"))
+        settings.handle(act(inp.CONFIRM))
+        self.assertFalse(s.extras)
+        self.assertEqual(self.store.load_settings(), {"extras": False})
+        self.assertFalse(self.session().extras)                   # after a restart
+        s.new_game()
+        self.assertFalse(s.state.game.extras)                     # used by new games
+
+    def test_mazes_switch_banner_and_header(self):
+        s = self.session()
+        self.assertFalse(s.mazes)                                 # off by default
+        settings = self.open_settings(s)
+        focus_on(settings, "mazes")
+        settings.handle(act(inp.CONFIRM))
+        self.assertTrue(s.mazes)
+        self.assertEqual(self.store.load_settings(), {"mazes": True})
+        s.smooth = False
+        s.new_game()
+        play = s.state
+        g = play.game
+        self.assertTrue(g.mazes)
+        g.score = g.next_level_at - rules.POINTS_PER_FOOD
+        g.food = (g.head[0] + 1, g.head[1])
+        play.update(0.0)
+        self.assertTrue(play.update(1.0 / g.speed))               # level up
+        self.assertEqual(g.level, 2)
+        self.assertGreater(play.level_banner, 0)
+        pygame.font.init()
+        surf = pygame.Surface((1280, 720))
+        lay = layout.Layout(1280, 720)
+        play.draw(surf, theme.Text(theme.Fonts()), lay)
+        board = lay.board_for(g.cols, g.rows)
+        ox, oy = next(iter(g.obstacles))
+        block = surf.get_at((board.x + ox * lay.cell + lay.cell // 2,
+                             board.y + oy * lay.cell + lay.cell // 2))[:3]
+        self.assertEqual(block, theme.INK)
+        self.assertEqual(surf.get_at((lay.footer.x + 2, lay.footer.y + 4))[:3], theme.BG)
+        play.update(states.LEVEL_BANNER_SECONDS)                  # the notice goes
+        self.assertLessEqual(play.level_banner, 0)
+
     def test_b_goes_back(self):
         s = self.session()
         settings = self.open_settings(s)
@@ -452,15 +547,15 @@ class SettingsTest(unittest.TestCase):
 
     def test_b_never_changes_a_setting(self):
         """B backs out from any row, recognised pad or not, changing nothing."""
-        for rows_down in range(4):
+        for rows_down in range(len(states.SettingsState(self.session()).menu.items)):
             s = self.session()
             settings = self.open_settings(s)
             for _ in range(rows_down):
                 settings.handle(act(inp.MOVE, DOWN))
-            before = (s.wrap, s.smooth, s.music)
+            before = (s.wrap, s.smooth, s.extras, s.mazes, s.music)
             settings.handle(act(inp.BACK))
             self.assertIsInstance(s.state, states.MenuState, rows_down)
-            self.assertEqual((s.wrap, s.smooth, s.music), before, rows_down)
+            self.assertEqual((s.wrap, s.smooth, s.extras, s.mazes, s.music), before, rows_down)
         self.assertEqual(self.store.load_settings(), {})
 
     def test_walls_end_the_game(self):

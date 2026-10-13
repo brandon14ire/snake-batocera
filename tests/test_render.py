@@ -95,6 +95,49 @@ class GoldenAppleDrawingTest(unittest.TestCase):
         self.assertIsNotNone(render.golden_rect((0, 0), CELL, 0.5, 2.0))  # steady before
 
 
+class PowerUpDrawingTest(unittest.TestCase):
+    def test_tiles_and_symbols(self):
+        for kind in ("boost", "slow"):
+            (x, y, w, h), shapes = render.powerup_shapes((2, 3), CELL, kind, 5.0)
+            self.assertEqual(w, h)
+            self.assertTrue(2 * CELL <= x and x + w <= 3 * CELL)  # inside its cell
+            self.assertEqual(len(shapes), 2)
+            for poly in shapes:
+                for px, py in poly:                               # symbol inside the tile
+                    self.assertTrue(x <= px <= x + w and y <= py <= y + h)
+            surf = pygame.Surface((COLS * CELL, ROWS * CELL))
+            surf.fill(theme.BOARD)
+            render.draw_powerup(surf, surf.get_rect(), (2, 3), CELL, kind, 5.0)
+            self.assertEqual(surf.get_at((x + 1, y + 1))[:3], theme.INK)
+            centre = surf.get_at((x + w // 2, y + h // 2))[:3]
+            self.assertEqual(centre, theme.BOARD)                 # the symbol is cut out
+
+    def test_ghost_symbol(self):
+        (x, y, w, h), shapes = render.powerup_shapes((2, 3), CELL, "ghost", 5.0)
+        self.assertEqual(len(shapes), 1)
+        for ex, ey, ew, eh in render.ghost_eyes((2, 3), CELL):
+            self.assertTrue(x < ex and ex + ew < x + w and y < ey and ey + eh < y + h)
+        surf = pygame.Surface((COLS * CELL, ROWS * CELL))
+        surf.fill(theme.BOARD)
+        render.draw_powerup(surf, surf.get_rect(), (2, 3), CELL, "ghost", 5.0)
+        self.assertEqual(surf.get_at((x + 1, y + 1))[:3], theme.INK)          # tile
+        self.assertEqual(surf.get_at((x + w // 2, y + int(h * 0.62)))[:3], theme.BOARD)  # body
+        ex, ey, ew, eh = render.ghost_eyes((2, 3), CELL)[0]
+        self.assertEqual(surf.get_at((ex + ew // 2, ey + eh // 2))[:3], theme.INK)  # eye
+
+    def test_ghost_body_colour(self):
+        path = [(10, 5), (9, 5), (8, 5)]
+        rects = render.line_snake_rects(path, COLS, ROWS, CELL, body=theme.GHOST)
+        self.assertEqual({r[4] for r in rects[:-1]}, {theme.GHOST})
+        self.assertEqual(rects[-1][4], theme.ACCENT)                          # head stays red
+
+    def test_blinks_before_it_vanishes(self):
+        shown = [render.powerup_shapes((0, 0), CELL, "boost", s / 100.0) is not None
+                 for s in range(0, 150, 5)]
+        self.assertIn(True, shown)
+        self.assertIn(False, shown)
+
+
 class GlideTest(unittest.TestCase):
     """Smooth movement: the snake drawn part-way between two cells."""
 

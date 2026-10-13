@@ -264,12 +264,19 @@ def play_layer(text, lay, size=(config.BOARD_COLS, config.BOARD_ROWS)):
 
 def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
               score=210, best=480, seconds=102, flash=(), head=theme.ACCENT, show_board=True,
-              walls=False, glide=None, size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None):
+              walls=False, glide=None, size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None,
+              powerup=None, effect=None, ghost=False, obstacles=(), level=None,
+              level_banner=False):
     """Gameplay screen. `flash` names header cells to highlight ("score",
     "best"); `head` recolours the snake's head (the death blink). With
     show_board=False the board area is left for an overlay (the poster).
     `size` is the board in cells (smaller on harder difficulties); `golden`
-    is (cell, fraction of time left, seconds left) for the golden apple."""
+    is (cell, fraction of time left, seconds left) for the golden apple;
+    `powerup` is (cell, kind, seconds left) for a pickup on the board and
+    `effect` is (kind, fraction left) for the running effect; `ghost` fades
+    the snake's body (Ghost mode); `obstacles` are maze blocks; `level` is
+    (number, layout name) when mazes are on, and `level_banner` shows it
+    under the board."""
     surf.blit(play_layer(text, lay, size), (0, 0))
     hdr = lay.play_header
     values = {"score": (fmt_score(score), theme.ACCENT), "best": (fmt_score(best), theme.INK),
@@ -279,16 +286,53 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
             _stat_frame(surf, text, lay, hdr[key], label, flash=True)
         value, colour = values[key]
         _stat_value(surf, text, lay, hdr[key], value, colour, key in flash)
+    if effect is not None:
+        _draw_effect(surf, text, lay, *effect)
+    if level is not None:
+        brand = lay.play_header["brand"]
+        _label(text, surf, lay, "Level %d" % level[0],
+               (brand.right - lay.px(24), brand.centery), anchor="midright", weight=600)
+    if show_board and obstacles:
+        board = lay.board_for(*size)
+        for x, y in obstacles:  # solid blocks, covering the grid lines between them
+            surf.fill(theme.INK, (board.x + x * lay.cell, board.y + y * lay.cell,
+                                  lay.cell, lay.cell))
+    if level is not None and level_banner:
+        draw_banner(surf, text, lay, "Level %d" % level[0], level[1])
     if show_board:
-        _draw_snake(surf, lay, path, food, head, glide, size, golden)
+        if powerup is not None:  # under the snake, like the apples
+            render.draw_powerup(surf, lay.board_for(*size), powerup[0], lay.cell, powerup[1],
+                                powerup[2])
+        _draw_snake(surf, lay, path, food, head, glide, size, golden,
+                    body=theme.GHOST if ghost else theme.INK)
     if show_board and walls:
         # Walls mode: a heavier ink frame says the edges are solid.
         t = lay.px(6)
         pygame.draw.rect(surf, theme.INK, lay.board_for(*size).inflate(2 * t, 2 * t), t)
 
 
+EFFECT_LABELS = {"boost": "Boost \u00d72", "slow": "Slow", "ghost": "Ghost"}
+
+
+def _draw_effect(surf, text, lay, kind, fraction):
+    """The running power-up in the header, beside the brand: its name over a
+    bar that empties as it wears off."""
+    hdr = lay.play_header["brand"]
+    x = lay.margin_x + lay.px(150)
+    size = lay.text_px(12)
+    label_h = text.font(800, size).get_height()
+    bar_w, bar_h = lay.px(110), lay.rule * 2
+    top = hdr.centery - (label_h + lay.px(6) + bar_h) // 2
+    colour = theme.ACCENT if kind == "boost" else theme.INK
+    text.draw(surf, EFFECT_LABELS[kind].upper(), (x, top), 800, size, colour,
+              tracking=LABEL_TRACKING)
+    bar_y = top + label_h + lay.px(6)
+    surf.fill(theme.DIVIDER, (x, bar_y, bar_w, bar_h))
+    surf.fill(colour, (x, bar_y, int(round(bar_w * max(0.0, min(1.0, fraction)))), bar_h))
+
+
 def _draw_snake(surf, lay, path, food, head, glide=None,
-                size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None):
+                size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None, body=theme.INK):
     """Snake, food and wrap cues over the (cached) empty board. With `glide`
     = (previous snake, ate, t) the snake is drawn part-way between cells."""
     cols, rows = size
@@ -303,12 +347,12 @@ def _draw_snake(surf, lay, path, food, head, glide=None,
         if ate and t < 1.0:
             foods.append(path[0])  # the eaten food stays until the head reaches it
         render.draw_rects(surf, board.topleft, [render.food_rect(f, cell) for f in foods])
-        render.draw_glide_snake(surf, board, cols, rows, cell, prev, path, ate, t, head)
+        render.draw_glide_snake(surf, board, cols, rows, cell, prev, path, ate, t, head, body)
         cue_rows, cue_cols = render.wrap_cues(path, cols, rows)
         render.draw_wrap_cues(surf, lay, board, cell, cue_rows, cue_cols)
         return
     rects = [render.food_rect(food, cell)] if food else []
-    rects += render.line_snake_rects(path, cols, rows, cell)
+    rects += render.line_snake_rects(path, cols, rows, cell, body)
     if path and head != theme.ACCENT:
         rects[-1] = rects[-1][:4] + (head,)  # the head is drawn last
     render.draw_rects(surf, board.topleft, rects)

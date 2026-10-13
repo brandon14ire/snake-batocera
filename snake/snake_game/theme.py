@@ -38,6 +38,9 @@ MUTED = hex_rgb("#605d5d")       # --color-neutral-700, labels
 # palette, added at the user's request ("golden"). A deep gold that stays
 # clear on the light board.
 GOLD = hex_rgb("#d49a00")
+# Ghost mode: the snake's body fades to a light ink so it reads as "see-
+# through" (pre-blended over the board, like the other tints).
+GHOST = blend(INK, BOARD, 0.3)
 NEUTRAL_900 = hex_rgb("#2d2b2b")  # dialog backdrop and shadow tint
 DIVIDER = blend(INK, BG, 0.4)    # --color-divider over the ground
 DIVIDER_SURFACE = blend(INK, SURFACE, 0.4)  # ...over a dialog

@@ -38,6 +38,12 @@ DEFAULT_SETTINGS = {
     "music": True,
     # Edges wrap around (the design's rule). Off: the edges are walls.
     "wrap": True,
+    # Settings → "Power-ups": golden apples and every pickup (Boost, Slow,
+    # Ghost). Off: only normal apples appear.
+    "extras": True,
+    # Maze levels with obstacles, changing every 100-200 points. Off by
+    # default: the open board, as designed.
+    "mazes": False,
     # Board size, chosen before each game (the last choice is remembered).
     "difficulty": "easy",
     # The snake glides between cells (redraws every frame while playing).
@@ -76,7 +82,7 @@ def validate_settings(raw):
         settings["safe_margin"] = min(max(float(margin), 0.0), 0.1)
     if raw.get("difficulty") in DIFFICULTIES:
         settings["difficulty"] = raw["difficulty"]
-    for key in ("music", "wrap", "smooth", "perf_log"):
+    for key in ("music", "wrap", "smooth", "extras", "mazes", "perf_log"):
         if isinstance(raw.get(key), bool):
             settings[key] = raw[key]
     return settings
