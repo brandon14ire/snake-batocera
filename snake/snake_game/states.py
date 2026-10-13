@@ -376,6 +376,9 @@ class PlayState:
         if rules.ATE in events:
             self.session.audio.play("eat")
             self.flash["score"] = FLASH_SECONDS
+        if rules.GOLDEN in events:
+            self.session.audio.play("golden")
+            self.flash["score"] = FLASH_SECONDS
         if self.game.score > self.session.best:
             if self.session.best == self.best_before > 0:
                 self.flash["best"] = FLASH_SECONDS  # the moment the old best falls
@@ -386,14 +389,18 @@ class PlayState:
         second = int(self.game.elapsed)
         changed = changed or bool(events) or second != self._shown_second
         self._shown_second = second
-        # Gliding: the snake is somewhere new every frame.
-        return changed or (self.session.smooth and dt > 0)
+        # Gliding: the snake is somewhere new every frame. The golden apple
+        # shrinks as its time runs out, so it animates too.
+        moving = dt > 0 and (self.session.smooth or self.game.golden is not None)
+        return changed or moving
 
     def draw(self, surf, text, lay, head=theme.ACCENT, show_board=True):
         g = self.game
         screens.draw_play(surf, text, lay, path=list(g.snake), food=g.food, score=g.score,
                           best=self.session.best, seconds=g.elapsed,
                           flash=tuple(self.flash), head=head, size=(g.cols, g.rows),
+                          golden=(g.golden, g.golden_fraction, g.golden_left)
+                          if g.golden is not None else None,
                           glide=(g.prev_snake, g.ate_last, g.progress) if self.session.smooth
                           else None,
                           show_board=show_board, walls=not g.wrap)

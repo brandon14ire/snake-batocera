@@ -58,6 +58,24 @@ def food_rect(food, cell):
     return (food[0] * cell + o, food[1] * cell + o, t, t, theme.ACCENT)
 
 
+GOLDEN_BLINK_SECONDS = 1.0  # it blinks for its last second
+
+
+def golden_rect(cell_xy, cell, fraction, seconds_left):
+    """The golden apple: a gold square that starts as big as the snake's head
+    and shrinks to an apple's size as its time runs out, blinking at the
+    end. Returns None on the blink's "off" frames."""
+    if seconds_left < GOLDEN_BLINK_SECONDS and int(seconds_left * 8) % 2:
+        return None
+    t, _o = Layout.stroke(cell)
+    biggest = cell - 2 * int(round(cell * 4 / 28))
+    size = int(round(t + (biggest - t) * max(0.0, min(1.0, fraction))))
+    size += (cell - size) % 2  # keep it centred on whole pixels
+    inset = (cell - size) // 2
+    x, y = cell_xy
+    return (x * cell + inset, y * cell + inset, size, size, theme.GOLD)
+
+
 def wrap_cues(path, cols, rows):
     """Rows crossed by a horizontal wrap and columns crossed by a vertical one."""
     cue_rows, cue_cols = set(), set()
@@ -153,14 +171,19 @@ def _toward(a, b, cols, rows):
 
 def glide_points(prev, cur, ate, t, cols, rows):
     """The drawn snake as a polyline of (x, y) cell positions, head first."""
-    if not prev or not cur or list(prev) == list(cur):
+    if not cur:
+        return []
+    if not prev or list(prev) == list(cur):
         # No move yet (a new game): nothing glides, or the tail would creep.
-        return [tuple(map(float, c)) for c in cur]
-    dx, dy = _toward(prev[0], cur[0], cols, rows)
-    raw = [(prev[0][0] + dx * t, prev[0][1] + dy * t)] + [tuple(map(float, c)) for c in prev]
-    if not ate and len(prev) >= 2:
-        tx, ty = _toward(prev[-1], prev[-2], cols, rows)
-        raw[-1] = (prev[-1][0] + tx * t, prev[-1][1] + ty * t)
+        raw = [tuple(map(float, c)) for c in cur]
+    else:
+        dx, dy = _toward(prev[0], cur[0], cols, rows)
+        raw = [(prev[0][0] + dx * t, prev[0][1] + dy * t)] + [tuple(map(float, c)) for c in prev]
+        if not ate and len(prev) >= 2:
+            tx, ty = _toward(prev[-1], prev[-2], cols, rows)
+            raw[-1] = (prev[-1][0] + tx * t, prev[-1][1] + ty * t)
+    # Unwrap (each point the short way round from the last) and merge
+    # straight runs, whether gliding or not.
     points = [raw[0]]
     for x, y in raw[1:]:
         px, py = points[-1]

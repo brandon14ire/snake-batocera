@@ -264,11 +264,12 @@ def play_layer(text, lay, size=(config.BOARD_COLS, config.BOARD_ROWS)):
 
 def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
               score=210, best=480, seconds=102, flash=(), head=theme.ACCENT, show_board=True,
-              walls=False, glide=None, size=(config.BOARD_COLS, config.BOARD_ROWS)):
+              walls=False, glide=None, size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None):
     """Gameplay screen. `flash` names header cells to highlight ("score",
     "best"); `head` recolours the snake's head (the death blink). With
     show_board=False the board area is left for an overlay (the poster).
-    `size` is the board in cells (smaller on harder difficulties)."""
+    `size` is the board in cells (smaller on harder difficulties); `golden`
+    is (cell, fraction of time left, seconds left) for the golden apple."""
     surf.blit(play_layer(text, lay, size), (0, 0))
     hdr = lay.play_header
     values = {"score": (fmt_score(score), theme.ACCENT), "best": (fmt_score(best), theme.INK),
@@ -279,7 +280,7 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
         value, colour = values[key]
         _stat_value(surf, text, lay, hdr[key], value, colour, key in flash)
     if show_board:
-        _draw_snake(surf, lay, path, food, head, glide, size)
+        _draw_snake(surf, lay, path, food, head, glide, size, golden)
     if show_board and walls:
         # Walls mode: a heavier ink frame says the edges are solid.
         t = lay.px(6)
@@ -287,11 +288,15 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
 
 
 def _draw_snake(surf, lay, path, food, head, glide=None,
-                size=(config.BOARD_COLS, config.BOARD_ROWS)):
+                size=(config.BOARD_COLS, config.BOARD_ROWS), golden=None):
     """Snake, food and wrap cues over the (cached) empty board. With `glide`
     = (previous snake, ate, t) the snake is drawn part-way between cells."""
     cols, rows = size
     board, cell = lay.board_for(cols, rows), lay.cell
+    if golden is not None:  # under the snake, so the head glides over it
+        rect = render.golden_rect(golden[0], cell, golden[1], golden[2])
+        if rect is not None:
+            render.draw_rects(surf, board.topleft, [rect])
     if glide is not None and path:
         prev, ate, t = glide
         foods = [food] if food else []

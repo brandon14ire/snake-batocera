@@ -42,6 +42,9 @@ class Driver:
         self.deaths = 0
         self.max_length = 0
         self.plan = []  # queued turns for a deliberate crash
+        self.golden_done = 0     # golden apples eaten in finished games
+        self._game = None        # the current game (held, so it isn't freed)
+        self._game_golden = 0
 
     def act(self, kind, vec=None, source=None, repeat=False):
         if source is None:
@@ -81,6 +84,10 @@ class Driver:
     def play_input(self, play):
         g = play.game
         self.max_length = max(self.max_length, len(g.snake))
+        if g is not self._game:
+            self.golden_done += self._game_golden
+            self._game = g
+        self._game_golden = g.goldens
         if self.plan:
             if not g.turns:
                 self.act(inp.MOVE, self.plan.pop(0), source="pad")
@@ -136,8 +143,9 @@ class Driver:
         hx, hy = g.head
         heading = g.turns[-1] if g.turns else g.direction
         wanted = []
-        if g.food:
-            fx, fy = g.food
+        target = g.golden or g.food  # a golden apple first, while it lasts
+        if target:
+            fx, fy = target
             if g.wrap:
                 dx, dy = (fx - hx) % g.cols, (fy - hy) % g.rows
                 if dx:
@@ -162,6 +170,10 @@ class Driver:
             if (nx, ny) not in body:
                 return None if d == heading else d
         return None
+
+    @property
+    def golden_eaten(self):
+        return self.golden_done + self._game_golden
 
     def u_turn(self, g):
         """Side, back, side again: runs into the body when it is 5+ long."""
@@ -202,6 +214,7 @@ class SmokeTest(unittest.TestCase):
         self.assertGreater(driver.games, 3)
         self.assertGreater(driver.deaths, 5)
         self.assertGreater(driver.max_length, 8)  # it ate (the snake starts at 3)
+        self.assertGreater(driver.golden_eaten, 0)  # and caught a golden one
         self.assertLessEqual(len(app.text._cache), app.text.MAX_CACHED)
         self.assertGreater(app.perf.total["redraws"], 1000)
 

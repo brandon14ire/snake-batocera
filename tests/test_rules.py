@@ -1,5 +1,6 @@
 import random
 import unittest
+import unittest.mock
 
 from tests import GAME_DIR  # noqa: F401  (sets up sys.path)
 
@@ -239,6 +240,94 @@ class GlideStateTest(unittest.TestCase):
         g.update(1.0 / g.speed)
         self.assertTrue(g.over)
         self.assertEqual(g.progress, 1.0)
+
+
+class AlwaysGolden(random.Random):
+    """An rng whose chance rolls always succeed (cell choices stay seeded)."""
+
+    def random(self):
+        return 0.0
+
+
+class GoldenAppleTest(unittest.TestCase):
+    def eat_normal(self, g):
+        hx, hy = g.head
+        g.food = (hx + 1, hy)
+        return g.step()
+
+    def setUp(self):
+        self.g = rules.Game(cols=20, rows=10, rng=AlwaysGolden(3),
+                            snake=[(5, 5), (4, 5), (3, 5)], direction=RIGHT, food=(15, 2))
+
+    def test_appears_after_a_normal_apple(self):
+        events = self.eat_normal(self.g)
+        self.assertIn(rules.GOLDEN_SPAWNED, events)
+        g = self.g
+        self.assertIsNotNone(g.golden)
+        self.assertNotIn(g.golden, g.snake)
+        self.assertNotEqual(g.golden, g.food)
+        self.assertEqual(g.golden_left, rules.GOLDEN_SECONDS)
+
+    def test_never_appears_without_the_chance(self):
+        g = rules.Game(cols=20, rows=10, rng=random.Random(1), snake=[(5, 5), (4, 5)],
+                       direction=RIGHT, food=(6, 5))
+        with unittest.mock.patch.object(g.rng, "random", return_value=0.99):
+            self.assertNotIn(rules.GOLDEN_SPAWNED, g.step())
+        self.assertIsNone(g.golden)
+
+    def test_eating_it_scores_and_grows_without_speeding_up(self):
+        g = self.g
+        self.eat_normal(g)
+        score, length, speed, foods = g.score, len(g.snake), g.speed, g.foods
+        hx, hy = g.head
+        g.golden = (hx + 1, hy)
+        events = g.step()
+        self.assertEqual(events, [rules.MOVED, rules.GOLDEN])
+        self.assertEqual(g.score, score + rules.GOLDEN_POINTS)
+        self.assertEqual(len(g.snake), length + 1)
+        self.assertTrue(g.ate_last)            # the tail held still (for the glide)
+        self.assertEqual((g.speed, g.foods, g.goldens), (speed, foods, 1))
+        self.assertIsNone(g.golden)
+
+    def test_vanishes_after_a_few_seconds_of_play(self):
+        g = self.g
+        self.eat_normal(g)
+        g.update(rules.GOLDEN_SECONDS - 0.5)
+        self.assertIsNotNone(g.golden)
+        self.assertAlmostEqual(g.golden_fraction, 0.1)
+        events = g.update(0.6)
+        self.assertIn(rules.GOLDEN_GONE, events)
+        self.assertIsNone(g.golden)
+        self.assertEqual(g.golden_fraction, 0.0)
+
+    def test_pausing_stops_its_clock(self):
+        g = self.g
+        self.eat_normal(g)
+        left = g.golden_left
+        # A paused game simply isn't updated: nothing changes.
+        self.assertEqual(g.golden_left, left)
+        g.update(1.0)
+        self.assertAlmostEqual(g.golden_left, left - 1.0)
+
+    def test_only_one_at_a_time(self):
+        g = self.g
+        self.eat_normal(g)
+        first = g.golden
+        self.assertNotIn(rules.GOLDEN_SPAWNED, self.eat_normal(g))
+        self.assertEqual(g.golden, first)
+
+    def test_apples_never_land_on_it(self):
+        g = rules.Game(cols=4, rows=1, rng=random.Random(1), snake=[(1, 0), (0, 0)],
+                       direction=RIGHT, food=(2, 0))
+        g.golden, g.golden_left = (3, 0), 5.0
+        self.assertEqual(g.free_cells((g.golden,)), [(2, 0)])  # only the apple's own cell
+        # Eating the apple leaves only the golden apple's cell free: it gives
+        # way to the new apple rather than the game ending early.
+        events = g.step()
+        self.assertIn(rules.ATE, events)
+        self.assertIsNone(g.golden)
+        self.assertEqual(g.food, (3, 0))
+        self.assertFalse(g.over)
 
 
 class SpeedTest(unittest.TestCase):

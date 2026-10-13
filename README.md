@@ -171,6 +171,12 @@ used and a warning is written to the log.
 - With **Edge wrap** turned off in Settings, the edges are walls: the board
   gets a heavier border, and running into an edge ends the game too.
 - Moving into the cell your tail is leaving is allowed.
+- **Golden apples:** each apple you eat has a 1 in 5 chance of making a
+  golden apple appear somewhere free. It's worth **50 points** (five apples)
+  and grows the snake by one cell, but it only lasts **5 seconds**: it shrinks
+  as its time runs out and blinks in its last second, then vanishes. Pausing
+  stops its clock. There's only ever one at a time, and it doesn't add to the
+  speed-up.
 - The snake glides smoothly from cell to cell (Settings → Smooth movement).
   The rules still work cell by cell: a turn takes effect at the cell the head
   is moving into, exactly as it looks.
@@ -184,7 +190,8 @@ used and a warning is written to the log.
 - The best score is saved and shown on the start screen and in the header. A
   new best is marked in ink on the results screen, and the Best cell flashes at
   the moment you pass your old best.
-- Sound effects play for turning, eating, menus, game over and a new best.
+- Sound effects play for turning, eating, golden apples, menus, game over and
+  a new best.
   Background music can be switched on or off in Settings; the choice is
   remembered. If there is no audio device, the game runs silently.
 

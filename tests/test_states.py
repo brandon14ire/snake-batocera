@@ -329,6 +329,25 @@ class ProgressionTest(unittest.TestCase):
         over.update(states.DEATH_HOLD_SECONDS)
         self.assertNotIn("newbest", self.sound.played)
 
+    def test_golden_apple_sound_flash_and_redraws(self):
+        s = self.session()
+        s.smooth = False  # so only the golden apple asks for redraws
+        s.new_game()
+        play = s.state
+        g = play.game
+        play.update(0.0)                                      # first frame shows 00:00
+        self.assertFalse(play.update(0.01))
+        hx, hy = g.head
+        g.golden, g.golden_left = (hx + 1, hy), rules.GOLDEN_SECONDS
+        g.food = (hx + 5, (hy + 3) % g.rows)
+        self.assertTrue(play.update(0.01))                    # it animates: redraw
+        play.update(1.0 / g.speed)                            # eat it
+        self.assertEqual(self.sound.played[-1], "golden")
+        self.assertIn("score", play.flash)
+        self.assertEqual(g.score, rules.GOLDEN_POINTS)
+        play.update(states.FLASH_SECONDS)
+        self.assertFalse(play.update(0.01))                   # gone: quiet again
+
     def test_input_ignored_while_head_blinks(self):
         s = self.session()
         s.new_game()

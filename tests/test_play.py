@@ -122,8 +122,9 @@ class PlayStateTest(unittest.TestCase):
             if h.state.update(STEP):
                 h.state.draw(self.surf, self.text, self.lay)
         self.assertGreaterEqual(g.score, 50)
-        self.assertEqual(g.score, g.foods * rules.POINTS_PER_FOOD)
-        self.assertEqual(len(g.snake), rules.START_LENGTH + g.foods)
+        self.assertEqual(g.score, g.foods * rules.POINTS_PER_FOOD
+                         + g.goldens * rules.GOLDEN_POINTS)
+        self.assertEqual(len(g.snake), rules.START_LENGTH + g.foods + g.goldens)
         self.assertEqual(h.session.best, g.score)
 
     @staticmethod

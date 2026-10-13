@@ -38,7 +38,7 @@ REQUIRED = [
     "assets/fonts/Archivo-ExtraBold.ttf",
     "assets/fonts/OFL.txt",
 ] + ["assets/sounds/%s.wav" % n for n in
-     ("eat", "turn", "select", "gameover", "newbest", "music")] + [
+     ("eat", "turn", "select", "gameover", "newbest", "golden", "music")] + [
     "snake_game/%s.py" % m for m in
     ("__init__", "audio", "config", "input", "layout", "leaderboard", "main", "render", "rules",
      "screens", "states", "storage", "theme")]

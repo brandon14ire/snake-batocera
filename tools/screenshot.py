@@ -34,6 +34,7 @@ def _play(session):
     g = play.game
     g.snake.clear()
     g.snake.extend(DEMO_SNAKE)
+    g.prev_snake = list(g.snake)  # not mid-glide
     g.direction = rules.LEFT
     g.food = screens.DEMO_PLAY_FOOD
     g.score, g.elapsed = 210, 102
@@ -256,6 +257,17 @@ def play_board(level, wrap=True):
     return draw
 
 
+def play_golden(fraction):
+    def draw(surf, text, lay):
+        session = _session()
+        p = _play(session)
+        g = p.game
+        g.golden = (14, 10)
+        g.golden_left = fraction * __import__("snake_game.rules", fromlist=["x"]).GOLDEN_SECONDS
+        p.draw(surf, text, lay)
+    return draw
+
+
 SCREENS = {
     "start": start(0), "start_pad": start(1), "play": play, "play_flash": play_flash,
     "pause": pause(), "disconnected": pause(disconnected=True),
@@ -271,7 +283,8 @@ SCREENS = {
     "secret_rename": secret_rename, "secret_done": secret_done,
     "settings": settings(True), "settings_walls": settings(False),
     "start_walls": start_walls, "play_walls": play_walls, "play_glide": play_glide,
-    "difficulty": difficulty, "play_medium": play_board("medium"),
+    "difficulty": difficulty, "play_golden": play_golden(1.0),
+    "play_golden_half": play_golden(0.5), "play_medium": play_board("medium"),
     "play_hard": play_board("hard"), "play_hard_walls": play_board("hard", wrap=False),
 }
 

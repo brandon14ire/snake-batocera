@@ -23,11 +23,22 @@ MAX_SPEED = 15.0        # ...up to this (reached after 55 foods)
 START_LENGTH = 3
 TURN_BUFFER = 2         # turns that can be queued between two moves
 
+# The golden apple: after eating a normal apple there's a GOLDEN_CHANCE that
+# one appears on a free cell. It is worth GOLDEN_POINTS, grows the snake by
+# one like a normal apple (but doesn't add to the speed-up), and vanishes
+# after GOLDEN_SECONDS of play. Only one at a time.
+GOLDEN_POINTS = 50
+GOLDEN_CHANCE = 0.2
+GOLDEN_SECONDS = 5.0
+
 # Events returned by Game.update()
 MOVED = "moved"
 ATE = "ate"
 DIED = "died"
 WON = "won"
+GOLDEN = "golden"                  # ate the golden apple
+GOLDEN_SPAWNED = "golden_spawned"
+GOLDEN_GONE = "golden_gone"        # it ran out of time
 
 
 def opposite(d):
@@ -64,6 +75,9 @@ class Game:
         self.over = False
         self.won = False
         self._acc = 0.0
+        self.golden = None                  # cell of the golden apple, if any
+        self.golden_left = 0.0              # seconds until it vanishes
+        self.goldens = 0                    # golden apples eaten
         self.food = food if food is not None else self._spawn_food()
 
     @property
@@ -103,6 +117,11 @@ class Game:
         self.elapsed += dt
         self._acc += dt
         events = []
+        if self.golden is not None:
+            self.golden_left -= dt
+            if self.golden_left <= 0:
+                self.golden = None
+                events.append(GOLDEN_GONE)
         while self._acc >= 1.0 / self.speed and not self.over:
             self._acc -= 1.0 / self.speed  # the speed can change as the snake eats
             events.extend(self.step())
@@ -124,23 +143,31 @@ class Game:
             return [DIED]
         new_head = (x, y)
         eating = new_head == self.food
+        golden = self.golden is not None and new_head == self.golden
+        grows = eating or golden
         prev = list(self.snake)
 
         # The tail moves out of its cell this step unless the snake grows, so
         # chasing your own tail is legal.
         body = list(self.snake)
-        if not eating:
+        if not grows:
             body.pop()
         if new_head in body:
             self.over = True
             return [DIED]
 
         self.prev_snake = prev
-        self.ate_last = eating
+        self.ate_last = grows
         self.snake.appendleft(new_head)
-        if not eating:
+        if not grows:
             self.snake.pop()
             return [MOVED]
+
+        if golden:
+            self.score += GOLDEN_POINTS
+            self.goldens += 1
+            self.golden = None
+            return [MOVED, GOLDEN]
 
         self.score += POINTS_PER_FOOD
         self.foods += 1
@@ -150,14 +177,36 @@ class Game:
             self.over = True
             self.won = True
             return [MOVED, ATE, WON]
-        return [MOVED, ATE]
+        events = [MOVED, ATE]
+        if self.golden is None and self.rng.random() < GOLDEN_CHANCE:
+            self.golden = self._spawn_golden()
+            if self.golden is not None:
+                self.golden_left = GOLDEN_SECONDS
+                events.append(GOLDEN_SPAWNED)
+        return events
 
     # -- food --------------------------------------------------------------
-    def free_cells(self):
-        occupied = set(self.snake)
+    @property
+    def golden_fraction(self):
+        """How much of the golden apple's time is left, 1 -> 0."""
+        if self.golden is None:
+            return 0.0
+        return max(0.0, min(1.0, self.golden_left / GOLDEN_SECONDS))
+
+    def free_cells(self, also_taken=()):
+        occupied = set(self.snake) | {c for c in also_taken if c is not None}
         return [(x, y) for y in range(self.rows) for x in range(self.cols)
                 if (x, y) not in occupied]
 
     def _spawn_food(self):
-        free = self.free_cells()
+        free = self.free_cells((self.golden,))
+        if not free and self.golden is not None:
+            # The golden apple is on the last free cell: it gives way, so the
+            # game can still be won by filling the board.
+            self.golden = None
+            free = self.free_cells()
+        return self.rng.choice(free) if free else None
+
+    def _spawn_golden(self):
+        free = self.free_cells((self.food,))
         return self.rng.choice(free) if free else None

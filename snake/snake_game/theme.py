@@ -34,6 +34,10 @@ ACCENT = hex_rgb("#ec3013")      # --color-accent
 ACCENT_600 = hex_rgb("#dd2b0f")  # pressed / hover
 ACCENT_700 = hex_rgb("#ae1800")  # kicker text
 MUTED = hex_rgb("#605d5d")       # --color-neutral-700, labels
+# The golden apple: the one colour outside the design system's red-and-ink
+# palette, added at the user's request ("golden"). A deep gold that stays
+# clear on the light board.
+GOLD = hex_rgb("#d49a00")
 NEUTRAL_900 = hex_rgb("#2d2b2b")  # dialog backdrop and shadow tint
 DIVIDER = blend(INK, BG, 0.4)    # --color-divider over the ground
 DIVIDER_SURFACE = blend(INK, SURFACE, 0.4)  # ...over a dialog

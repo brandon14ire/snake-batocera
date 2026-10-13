@@ -196,8 +196,18 @@ def music():
     return buf, 0.6
 
 
+def golden():
+    """A quick bright run up for the golden apple: like eat, but more."""
+    buf = silence(0.42)
+    for i, note in enumerate(("E6", "G#6", "B6", "E7")):
+        tone(buf, i * 0.045, 0.16 if i == 3 else 0.07, freq(note), wave_fn=soft_square,
+             vol=0.3, decay=0.12 if i == 3 else 0.04)
+    tone(buf, 0.135, 0.28, freq("B7"), vol=0.12, decay=0.1)  # a little sparkle on top
+    return buf, 0.8
+
+
 SOUNDS = {"eat": eat, "turn": turn, "select": select, "gameover": gameover,
-          "newbest": newbest, "music": music}
+          "newbest": newbest, "golden": golden, "music": music}
 
 
 def main():

@@ -74,6 +74,27 @@ class ScreenSmokeTest(unittest.TestCase):
                 self.assertEqual(surf.get_at((1, 1))[:3], theme.BG)
 
 
+class GoldenAppleDrawingTest(unittest.TestCase):
+    def test_shrinks_as_time_runs_out(self):
+        full = render.golden_rect((3, 2), CELL, 1.0, 5.0)
+        half = render.golden_rect((3, 2), CELL, 0.5, 2.5)
+        t, _o = layout.Layout.stroke(CELL)
+        self.assertEqual(full[4], theme.GOLD)
+        self.assertGreater(full[2], half[2])
+        self.assertGreater(half[2], t)
+        for x, y, w, h, _c in (full, half):
+            self.assertEqual(w, h)
+            self.assertEqual((x - 3 * CELL) * 2 + w, CELL)  # centred in its cell
+            self.assertEqual((y - 2 * CELL) * 2 + h, CELL)
+
+    def test_blinks_in_its_last_second(self):
+        shown = [render.golden_rect((0, 0), CELL, 0.1, s / 100.0) is not None
+                 for s in range(0, 100, 5)]
+        self.assertIn(True, shown)
+        self.assertIn(False, shown)
+        self.assertIsNotNone(render.golden_rect((0, 0), CELL, 0.5, 2.0))  # steady before
+
+
 class GlideTest(unittest.TestCase):
     """Smooth movement: the snake drawn part-way between two cells."""
 
@@ -158,8 +179,9 @@ class GlideTest(unittest.TestCase):
         self.assertGreater(inked, 20)
 
     def test_not_moved_yet(self):
-        cur = [(10, 5), (9, 5), (8, 5)]
-        self.assertTrue(self.same(self.glide(list(cur), cur, False, 0.7), self.old(cur)))
+        for name, cur in self.CASES.items():  # including snakes across an edge
+            self.assertTrue(self.same(self.glide(list(cur), cur, False, 0.7), self.old(cur)),
+                            name)
 
 
 if __name__ == "__main__":

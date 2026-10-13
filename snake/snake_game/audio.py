@@ -18,7 +18,8 @@ FREQUENCY = 44100
 BUFFER = 512  # samples: small enough that effects feel immediate
 
 # Effect name -> playback volume. Turn plays on nearly every move, so it is quiet.
-EFFECTS = {"eat": 0.7, "turn": 0.25, "select": 0.5, "gameover": 0.8, "newbest": 0.8}
+EFFECTS = {"eat": 0.7, "turn": 0.25, "select": 0.5, "gameover": 0.8, "newbest": 0.8,
+           "golden": 0.7}
 MUSIC = "music"
 MUSIC_VOLUME = 0.35
 
