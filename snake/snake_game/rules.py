@@ -51,6 +51,10 @@ class Game:
             hx, hy = cols // 4 + START_LENGTH - 1, rows // 2
             snake = [(hx - i, hy) for i in range(START_LENGTH)]
         self.snake = deque(snake)           # head first
+        # For smooth drawing: the snake before the latest move, and whether
+        # that move ate (then the tail stayed where it was).
+        self.prev_snake = list(self.snake)
+        self.ate_last = False
         self.direction = direction
         self.turns = deque()
         self.score = 0
@@ -65,6 +69,15 @@ class Game:
     @property
     def head(self):
         return self.snake[0]
+
+    @property
+    def progress(self):
+        """How far through the current move interval the game is, 0..1. The
+        smooth renderer glides from prev_snake to snake by this much. A
+        finished game shows its last move completed."""
+        if self.over:
+            return 1.0
+        return min(1.0, max(0.0, self._acc * self.speed))
 
     # -- input -------------------------------------------------------------
     def turn(self, d):
@@ -111,6 +124,7 @@ class Game:
             return [DIED]
         new_head = (x, y)
         eating = new_head == self.food
+        prev = list(self.snake)
 
         # The tail moves out of its cell this step unless the snake grows, so
         # chasing your own tail is legal.
@@ -121,6 +135,8 @@ class Game:
             self.over = True
             return [DIED]
 
+        self.prev_snake = prev
+        self.ate_last = eating
         self.snake.appendleft(new_head)
         if not eating:
             self.snake.pop()

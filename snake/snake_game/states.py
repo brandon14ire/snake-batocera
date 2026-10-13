@@ -9,7 +9,8 @@ draw(surf, text, lay) paints the whole screen.
 from . import audio as audio_mod
 from . import config, rules, screens, storage, theme
 from . import input as inp
-from .leaderboard import MAX_NAME, MODE_LABELS, MODES, Leaderboard, clean_name, mode_for
+from .leaderboard import (MAX_NAME, MODE_LABELS, MODES, Leaderboard, clean_name, mode_for,
+                          split_mode)
 
 FLASH_SECONDS = 0.25      # score cell flash after eating
 DEATH_HOLD_SECONDS = 0.9  # the frozen board blinks before the game-over poster
@@ -35,15 +36,18 @@ class Session:
         self.audio = audio if audio is not None else audio_mod.SilentAudio(settings["music"])
         self.audio.set_music(settings["music"])
         self.wrap = settings["wrap"]  # edges wrap around (off: walls)
+        self.difficulty = settings["difficulty"]  # board size, picked before each game
+        self.smooth = settings["smooth"]  # the snake glides between cells
         self._pad_count = pad_count
         self.rng_factory = rng_factory
         self.last_source = "pad"  # which kind of device the player last used
 
     @property
     def mode(self):
-        """The game mode the settings select: "wrap" or "walls". Settings are
-        only reachable from the main menu, so it can't change mid-game."""
-        return mode_for(self.wrap)
+        """The board the next (or current) game is on: edges wrap or walls,
+        and the difficulty. Both are only chosen from the main menu, so it
+        can't change mid-game."""
+        return mode_for(self.wrap, self.difficulty)
 
     @property
     def best(self):
@@ -80,6 +84,9 @@ class Session:
     def entry_hints(self):
         return screens.ENTRY_PAD_HINTS if self.show_pad_hints else screens.ENTRY_KEY_HINTS
 
+    def difficulty_hints(self):
+        return screens.DIFFICULTY_PAD_HINTS if self.show_pad_hints else screens.DIFFICULTY_KEY_HINTS
+
     def settings_hints(self):
         return screens.SETTINGS_PAD_HINTS if self.show_pad_hints else screens.SETTINGS_KEY_HINTS
 
@@ -107,6 +114,15 @@ class Session:
 
     def save_leaderboard(self):
         self.store.save_leaderboard(self.leaderboard.to_json())
+
+    def set_difficulty(self, difficulty):
+        if difficulty != self.difficulty:
+            self.difficulty = difficulty
+            self.store.save_setting("difficulty", difficulty)
+
+    def toggle_smooth(self):
+        self.smooth = not self.smooth
+        self.store.save_setting("smooth", self.smooth)
 
     def toggle_wrap(self):
         """Takes effect from the next game."""
@@ -195,7 +211,7 @@ class MenuState:
         item = self.menu.current
         self.session.audio.play("select")
         if item == "start":
-            self.session.new_game()
+            self.session.switch(DifficultyState(self.session))
         elif item == "leaderboard":
             self.session.switch(LeaderboardState(self.session))
         elif item == "settings":
@@ -210,7 +226,54 @@ class MenuState:
     def draw(self, surf, text, lay):
         screens.draw_start(surf, text, lay, best=self.session.best, hints=self.session.hints(),
                            menu=self.menu.buttons(self.labels()),
-                           best_label="Best" if self.session.wrap else "Walls best")
+                           best_label="%s best" % MODE_LABELS[self.session.mode])
+
+
+class DifficultyState:
+    """Before each game: Easy, Medium or Hard (the board gets smaller), with
+    the last choice selected. A or Start plays; B or Esc goes back."""
+
+    BACK = "__back__"
+    ACTIONS = [("Back", True)]
+
+    def __init__(self, session):
+        self.session = session
+        self.menu = Menu(list(config.DIFFICULTIES) + [self.BACK], audio=session.audio)
+        self.menu.focus = config.DIFFICULTIES.index(session.difficulty)
+
+    def options(self):
+        return [(config.DIFFICULTY_LABELS[d], "%d \u00d7 %d" % config.BOARD_SIZES[d])
+                for d in config.DIFFICULTIES]
+
+    def handle(self, action):
+        k = action.kind
+        if k == inp.MOVE:
+            return self.menu.move(action)
+        if k in (inp.CONFIRM, inp.PAUSE):
+            self.session.audio.play("select")
+            if self.menu.current == self.BACK:
+                self.session.to_menu()
+            else:
+                self.session.set_difficulty(self.menu.current)
+                self.session.new_game()
+            return True
+        if k == inp.BACK:
+            self.session.to_menu()
+            return True
+        return k in (inp.PAD_ADDED, inp.PAD_REMOVED)
+
+    def update(self, dt):
+        return False
+
+    def draw(self, surf, text, lay):
+        # The header shows the best on the highlighted board.
+        focus = self.menu.current
+        mode = mode_for(self.session.wrap, focus if focus != self.BACK else
+                        self.session.difficulty)
+        screens.draw_difficulty(surf, text, lay, (MODE_LABELS[mode] + " best",
+                                                  self.session.bests[mode]),
+                                self.options(), self.ACTIONS, self.menu.focus,
+                                self.session.difficulty_hints())
 
 
 class SettingsState:
@@ -220,15 +283,18 @@ class SettingsState:
     BACK = "__back__"
     def __init__(self, session):
         self.session = session
-        self.menu = Menu(["wrap", "music", self.BACK], audio=session.audio)
+        self.menu = Menu(["wrap", "smooth", "music", self.BACK], audio=session.audio)
 
     def options(self):
         on = lambda flag: "On" if flag else "Off"  # noqa: E731
-        return [("Edge wrap", on(self.session.wrap)), ("Music", on(self.session.music))]
+        return [("Edge wrap", on(self.session.wrap)), ("Smooth movement", on(self.session.smooth)),
+                ("Music", on(self.session.music))]
 
     def toggle(self, item):
         if item == "wrap":
             self.session.toggle_wrap()
+        elif item == "smooth":
+            self.session.toggle_smooth()
         elif item == "music":
             self.session.toggle_music()
         self.session.audio.play("select")
@@ -264,7 +330,8 @@ class SettingsState:
 class PlayState:
     def __init__(self, session, rng=None):
         self.session = session
-        self.game = rules.Game(rng=rng, wrap=session.wrap)
+        cols, rows = config.BOARD_SIZES[session.difficulty]
+        self.game = rules.Game(cols=cols, rows=rows, rng=rng, wrap=session.wrap)
         self.mode = session.mode
         self.best_before = session.best
         self.flash = {}            # header cell -> seconds left
@@ -319,13 +386,16 @@ class PlayState:
         second = int(self.game.elapsed)
         changed = changed or bool(events) or second != self._shown_second
         self._shown_second = second
-        return changed
+        # Gliding: the snake is somewhere new every frame.
+        return changed or (self.session.smooth and dt > 0)
 
     def draw(self, surf, text, lay, head=theme.ACCENT, show_board=True):
         g = self.game
         screens.draw_play(surf, text, lay, path=list(g.snake), food=g.food, score=g.score,
                           best=self.session.best, seconds=g.elapsed,
-                          flash=tuple(self.flash), head=head,
+                          flash=tuple(self.flash), head=head, size=(g.cols, g.rows),
+                          glide=(g.prev_snake, g.ate_last, g.progress) if self.session.smooth
+                          else None,
                           show_board=show_board, walls=not g.wrap)
 
 
@@ -718,7 +788,8 @@ class LeaderboardState:
             if dx and not dy:
                 if action.repeat:
                     return False
-                self.mode = MODES[(MODES.index(self.mode) + 1) % len(MODES)]
+                step = 1 if dx > 0 else -1  # right: next board, left: previous
+                self.mode = MODES[(MODES.index(self.mode) + step) % len(MODES)]
                 self.offset = 0
                 self.session.audio.play("turn")
                 return True
@@ -742,8 +813,13 @@ class LeaderboardState:
         self.offset, self.visible = screens.draw_leaderboard(
             surf, text, lay, self.session.bests[self.mode], self.rows(), self.offset,
             self.session.board_hints(),
-            modes=[(MODE_LABELS[m], m == self.mode) for m in MODES],
-            empty="No scores yet.")
+            modes=self.switches(), empty="No scores yet.")
+
+    def switches(self):
+        """Wrap | Walls over Easy | Medium | Hard, the shown board selected."""
+        wrap, difficulty = split_mode(self.mode)
+        return [[("Wrap", wrap), ("Walls", not wrap)],
+                [(config.DIFFICULTY_LABELS[d], d == difficulty) for d in config.DIFFICULTIES]]
 
 
 class SecretMenuState:
@@ -791,7 +867,7 @@ class SecretMenuState:
 
     def draw(self, surf, text, lay):
         board = self.session.leaderboard
-        rows = [(name, both_bests(board.find(name))) for name in self.players]
+        rows = [(name, games_played(board.find(name))) for name in self.players]
         self.offset, _visible = screens.draw_secret_menu(
             surf, text, lay, rows, self.ACTIONS, self.menu.focus, self.offset,
             self.session.secret_hints(), self.message)
@@ -849,16 +925,15 @@ class PlayerOptionsState:
         board = self.session.leaderboard
         player = board.find(self.name)
         lines = []
-        for mode in MODES:
+        for mode in MODES:  # only the boards they've played
             if player.played(mode):
                 games = player.games(mode)
                 lines.append("%s: best %s \u00b7 %d game%s \u00b7 rank #%d" % (
                     MODE_LABELS[mode], screens.fmt_score(player.best(mode)), games,
                     "" if games == 1 else "s", board.rank(player, mode)))
-            else:
-                lines.append("%s: not played" % MODE_LABELS[mode])
-        screens.draw_dialog(surf, text, lay, self.name, lines, self.menu.buttons(self.LABELS),
-)
+        if not lines:
+            lines.append("No games yet.")
+        screens.draw_dialog(surf, text, lay, self.name, lines, self.menu.buttons(self.LABELS))
 
 
 class ConfirmRemoveState:
@@ -903,7 +978,7 @@ class ConfirmRemoveState:
                             self.menu.buttons(self.LABELS))
 
 
-def both_bests(player):
-    """ "Wrap 0480 \u00b7 Walls \u2014": a player's best on each board (secret menu)."""
-    return " \u00b7 ".join("%s %s" % (MODE_LABELS[m], screens.fmt_score(player.best(m))
-                                     if player.played(m) else "\u2014") for m in MODES)
+def games_played(player):
+    """ "12 games": how much a player has played, across every board."""
+    n = player.total_games
+    return "%d game%s" % (n, "" if n == 1 else "s")

@@ -170,8 +170,12 @@ class Driver:
         return [side, rules.opposite(d), rules.opposite(side)]
 
 
-def make_app(display):
+def make_app(display, smooth=False):
+    """The real App with a fake pad. Smooth movement starts off by default:
+    gliding redraws every frame, which makes long runs slow (the bot can
+    still switch it on in Settings); the gliding run turns it on."""
     app = main.App(display)
+    app.session.smooth = smooth
     app.input.add_pad(inp.Pad(99, "Smoke pad", "controller"))
     return app
 
@@ -180,7 +184,7 @@ class SmokeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         pygame.init()
-        cls.display = main.Display((1280, 720), windowed=True, window_size=(640, 360))
+        cls.display = main.Display((1280, 720), windowed=True, window_size=(1280, 720))
 
     @classmethod
     def tearDownClass(cls):
@@ -188,18 +192,28 @@ class SmokeTest(unittest.TestCase):
 
     def test_every_state_survives_scripted_play(self):
         app = make_app(self.display)
-        driver = Driver(app, seed=5)
+        driver = Driver(app, seed=6)
         for _ in range(20000):  # about 5.5 minutes of game time
             driver.frame()
         expected = {"MenuState", "PlayState", "PauseState", "PauseState:disconnected",
                     "GameOverState", "PlayerSelectState", "NameEntryState", "LeaderboardState",
-                    "SettingsState"}
+                    "SettingsState", "DifficultyState"}
         self.assertTrue(expected <= driver.visited, driver.visited)
         self.assertGreater(driver.games, 3)
         self.assertGreater(driver.deaths, 5)
         self.assertGreater(driver.max_length, 8)  # it ate (the snake starts at 3)
         self.assertLessEqual(len(app.text._cache), app.text.MAX_CACHED)
         self.assertGreater(app.perf.total["redraws"], 1000)
+
+    def test_smooth_movement_survives_scripted_play(self):
+        """Gliding on, every frame drawn: games, eating, wrapping and deaths."""
+        app = make_app(self.display, smooth=True)
+        driver = Driver(app, seed=3)
+        for _ in range(4000):
+            driver.frame()
+        self.assertTrue(app.session.smooth or "SettingsState" in driver.visited)
+        self.assertGreater(app.perf.total["redraws"], 3000)  # a redraw almost every frame
+        self.assertGreater(driver.max_length, 5)
 
     def test_frame_stalls_do_not_skip_cells(self):
         """A long stall (e.g. the Pi busy) is capped, so the snake moves at

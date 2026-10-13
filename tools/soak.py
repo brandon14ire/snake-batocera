@@ -44,12 +44,14 @@ def main():
     parser.add_argument("--realtime", action="store_true")
     parser.add_argument("--height", type=int, default=1080, choices=(1080, 720))
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--smooth", action="store_true",
+                        help="smooth movement on (redraws every frame while playing)")
     args = parser.parse_args()
 
     pygame.init()
     display = game_main.Display(layout.logical_size(args.height), windowed=True,
                                 window_size=layout.logical_size(args.height))
-    app = test_smoke.make_app(display)
+    app = test_smoke.make_app(display, smooth=args.smooth)
     driver = test_smoke.Driver(app, seed=args.seed, fake_clock=not args.realtime)
     total = args.minutes * 60
     samples = [(0.0, rss_mb())]

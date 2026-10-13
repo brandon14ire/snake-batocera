@@ -82,6 +82,14 @@ class Layout:
             "pause": pause,
         }
 
+    def board_for(self, cols, rows):
+        """The board rect for a cols x rows board: the same cell size as the
+        full (Easy) board, centred in the space it fills."""
+        if (cols, rows) == (config.BOARD_COLS, config.BOARD_ROWS):
+            return self.board
+        w, h = cols * self.cell, rows * self.cell
+        return pygame.Rect(self.board.centerx - w // 2, self.board.centery - h // 2, w, h)
+
     # -- start screen ------------------------------------------------------
     def _build_start(self):
         w, h = self.width, self.height

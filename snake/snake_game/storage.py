@@ -172,13 +172,16 @@ class Store:
     def leaderboard_backend(self):
         return "sqlite" if self.db is not None else "json"
 
-    # highscore.json holds one best per game mode: "best" (wrap, the key it
-    # has always used) and "best_walls".
-    BEST_KEYS = {"wrap": "best", "walls": "best_walls"}
+    # highscore.json holds one best per board: "best" (wrap on the Easy
+    # board, the key it has always used), "best_walls", then "best_wrap_hard"
+    # and so on for the smaller boards.
+    @staticmethod
+    def best_key(mode):
+        return {"wrap": "best", "walls": "best_walls"}.get(mode, "best_" + mode.replace("/", "_"))
 
     def load_best(self, mode="wrap"):
         raw = read_json(self.highscore_path, {})
-        best = raw.get(self.BEST_KEYS[mode]) if isinstance(raw, dict) else None
+        best = raw.get(self.best_key(mode)) if isinstance(raw, dict) else None
         if isinstance(best, int) and not isinstance(best, bool) and best >= 0:
             return min(best, MAX_SCORE)
         if best is not None or not isinstance(raw, dict):
@@ -188,7 +191,7 @@ class Store:
     def save_best(self, best, mode="wrap"):
         raw = read_json(self.highscore_path, {})
         raw = raw if isinstance(raw, dict) else {}
-        raw[self.BEST_KEYS[mode]] = int(min(max(best, 0), MAX_SCORE))
+        raw[self.best_key(mode)] = int(min(max(best, 0), MAX_SCORE))
         return write_json(self.highscore_path, raw)
 
     def load_leaderboard(self):
@@ -266,7 +269,7 @@ class MemoryStore:
         self.leaderboard = leaderboard or {}
 
     def load_best(self, mode="wrap"):
-        return self.bests[mode]
+        return self.bests.get(mode, 0)
 
     def save_best(self, best, mode="wrap"):
         self.bests[mode] = best

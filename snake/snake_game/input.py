@@ -84,8 +84,10 @@ KEY_ACTIONS = {
 }
 
 DEFAULT_JOYSTICK = {
-    "confirm": [0, 1, 2, 3],   # face buttons
-    "back": [6, 8],            # Select / Back on common layouts
+    # Linux numbers a standard pad's buttons A=0, B=1, X=2, Y=3, L=4, R=5,
+    # Select=6, Start=7, so B (1) goes back like it does on recognised pads.
+    "confirm": [0, 2, 3],      # A, X, Y
+    "back": [1, 6, 8],         # B, and Select / Back on common layouts
     "pause": [7, 9],           # Start on common layouts
     "l": [4],                  # shoulder buttons (only used for the L+R combo)
     "r": [5],

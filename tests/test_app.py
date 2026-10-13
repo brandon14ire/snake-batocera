@@ -41,6 +41,11 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(config.validate_settings({})["wrap"])
         self.assertFalse(config.validate_settings({"wrap": False})["wrap"])
         self.assertTrue(config.validate_settings({"wrap": "no"})["wrap"])
+        self.assertTrue(config.validate_settings({})["smooth"])
+        self.assertFalse(config.validate_settings({"smooth": False})["smooth"])
+        self.assertEqual(config.validate_settings({})["difficulty"], "easy")
+        self.assertEqual(config.validate_settings({"difficulty": "hard"})["difficulty"], "hard")
+        self.assertEqual(config.validate_settings({"difficulty": "insane"})["difficulty"], "easy")
 
     def test_read_json(self):
         good = os.path.join(self.tmp, "good.json")
@@ -108,6 +113,7 @@ class AppTest(unittest.TestCase):
             return app.session.state
         key.t = 0
 
+        self.assertIsInstance(key(pygame.K_RETURN), states.DifficultyState)
         self.assertIsInstance(key(pygame.K_RETURN), states.PlayState)
         play = app.session.state
         self.assertIsInstance(key(pygame.K_SPACE), states.PauseState)
@@ -185,6 +191,21 @@ class AppTest(unittest.TestCase):
             app.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LCTRL, mod=0, scancode=224))
         self.assertIn("Key down: left ctrl", logs.output[0])
         self.assertIn("on MenuState -> nothing", logs.output[0])
+
+    def test_b_backs_out_of_settings_on_any_pad(self):
+        """Through the real event path: SDL's B on a recognised pad, and raw
+        button 1 on a pad SDL doesn't know."""
+        cases = (("controller", pygame.CONTROLLERBUTTONDOWN, inp.SDL_B),
+                 ("joystick", pygame.JOYBUTTONDOWN, 1))
+        for kind, event_type, button in cases:
+            app = main.App(self.display)
+            app.input.clock = lambda: 10 ** 6
+            app.input.add_pad(inp.Pad(5, "Test pad", kind))
+            app.session.switch(states.SettingsState(app.session))
+            before = (app.session.wrap, app.session.smooth, app.session.music)
+            app.handle(pygame.event.Event(event_type, instance_id=5, button=button))
+            self.assertIsInstance(app.session.state, states.MenuState, kind)
+            self.assertEqual((app.session.wrap, app.session.smooth, app.session.music), before)
 
     def test_pad_chord_exits(self):
         app = main.App(self.display)

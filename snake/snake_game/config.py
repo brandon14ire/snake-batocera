@@ -14,9 +14,14 @@ SOUNDS_DIR = os.path.join(ASSETS_DIR, "sounds")
 
 BATOCERA_USERDATA = "/userdata"
 
-# Board size in cells. Fixed by the design (32 x 17 gameplay board).
+# Board size in cells. The design's 32 x 17 board is Easy; harder
+# difficulties use a smaller board (same cell size, centred in the same play
+# area), so there's less room to move.
 BOARD_COLS = 32
 BOARD_ROWS = 17
+DIFFICULTIES = ("easy", "medium", "hard")
+BOARD_SIZES = {"easy": (32, 17), "medium": (24, 13), "hard": (16, 9)}
+DIFFICULTY_LABELS = {"easy": "Easy", "medium": "Medium", "hard": "Hard"}
 
 FPS = 60
 
@@ -33,6 +38,11 @@ DEFAULT_SETTINGS = {
     "music": True,
     # Edges wrap around (the design's rule). Off: the edges are walls.
     "wrap": True,
+    # Board size, chosen before each game (the last choice is remembered).
+    "difficulty": "easy",
+    # The snake glides between cells (redraws every frame while playing).
+    # Off: it moves a cell at a time, which is cheaper on a slow machine.
+    "smooth": True,
     # Log frame statistics every few seconds (to check speed on the device).
     "perf_log": False,
 }
@@ -64,7 +74,9 @@ def validate_settings(raw):
     margin = raw.get("safe_margin")
     if isinstance(margin, (int, float)) and not isinstance(margin, bool):
         settings["safe_margin"] = min(max(float(margin), 0.0), 0.1)
-    for key in ("music", "wrap", "perf_log"):
+    if raw.get("difficulty") in DIFFICULTIES:
+        settings["difficulty"] = raw["difficulty"]
+    for key in ("music", "wrap", "smooth", "perf_log"):
         if isinstance(raw.get(key), bool):
             settings[key] = raw[key]
     return settings

@@ -66,10 +66,19 @@ class PlayStateTest(unittest.TestCase):
         self.assertEqual(len(play.game.turns), 0)
 
     def test_update_requests_redraw_only_on_change(self):
-        state = Harness().state
+        h = Harness()
+        h.session.smooth = False                   # moving a cell at a time
+        state = h.state
         self.assertTrue(state.update(0.0))         # first frame: timer 00:00 shown
         self.assertFalse(state.update(STEP * 0.4))  # nothing moved, same second
         self.assertTrue(state.update(STEP * 0.7))   # moved
+
+    def test_smooth_movement_redraws_every_frame(self):
+        state = Harness().state
+        self.assertTrue(state.session.smooth)      # the default
+        state.update(0.0)
+        for _ in range(5):
+            self.assertTrue(state.update(STEP * 0.1))
 
     def test_death_opens_game_over_and_freezes(self):
         h = Harness()

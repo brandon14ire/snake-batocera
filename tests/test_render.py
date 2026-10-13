@@ -74,5 +74,93 @@ class ScreenSmokeTest(unittest.TestCase):
                 self.assertEqual(surf.get_at((1, 1))[:3], theme.BG)
 
 
+class GlideTest(unittest.TestCase):
+    """Smooth movement: the snake drawn part-way between two cells."""
+
+    @staticmethod
+    def previous(cur):
+        """The snake one move earlier (head one cell back, tail one further)."""
+        (tx, ty), (bx, by) = cur[-1], cur[-2]
+        extra = ((2 * tx - bx) % COLS, (2 * ty - by) % ROWS)
+        return list(cur[1:]) + [extra]
+
+    @staticmethod
+    def draw(fn, cell=CELL):
+        surf = pygame.Surface((COLS * cell, ROWS * cell))
+        surf.fill((255, 255, 255))
+        fn(surf, cell)
+        return surf
+
+    def old(self, path, cell=CELL):
+        return self.draw(lambda s, c: render.draw_rects(
+            s, (0, 0), render.line_snake_rects(path, COLS, ROWS, c)), cell)
+
+    def glide(self, prev, cur, ate, t, cell=CELL):
+        return self.draw(lambda s, c: render.draw_glide_snake(
+            s, s.get_rect(), COLS, ROWS, c, prev, cur, ate, t, theme.ACCENT), cell)
+
+    @staticmethod
+    def same(a, b):
+        return pygame.image.tobytes(a, "RGB") == pygame.image.tobytes(b, "RGB")
+
+    CASES = {
+        "straight": [(10, 5), (9, 5), (8, 5), (7, 5)],
+        "bend": [(10, 4), (10, 5), (9, 5), (8, 5)],
+        "wrap x": [(0, 5), (31, 5), (30, 5), (29, 5)],
+        "wrap y": [(4, 0), (4, 16), (4, 15)],
+        "design": render.walk((18, 12), "R4U2R6U4R5", COLS, ROWS),
+    }
+
+    def test_ends_of_a_step_match_the_cell_renderer(self):
+        for cell in (48, 32):
+            for name, cur in self.CASES.items():
+                prev = self.previous(cur)
+                self.assertTrue(self.same(self.glide(prev, cur, False, 1.0, cell),
+                                          self.old(cur, cell)), (cell, name, "t=1"))
+                self.assertTrue(self.same(self.glide(prev, cur, False, 0.0, cell),
+                                          self.old(prev, cell)), (cell, name, "t=0"))
+
+    def test_half_way(self):
+        cur = [(10, 5), (9, 5), (8, 5)]
+        prev = [(9, 5), (8, 5), (7, 5)]
+        pts = render.glide_points(prev, cur, False, 0.5, COLS, ROWS)
+        self.assertEqual(pts, [(9.5, 5.0), (7.5, 5.0)])  # one straight run: head half
+        # way into its new cell, tail half way out of its old one
+        pts = render.glide_points(prev, cur, True, 0.5, COLS, ROWS)
+        self.assertEqual(pts[-1], (7.0, 5.0))  # just ate: the tail stays put
+
+    def test_turn_glides_around_the_corner(self):
+        cur = [(10, 4), (10, 5), (9, 5)]
+        prev = [(10, 5), (9, 5), (8, 5)]
+        pts = render.glide_points(prev, cur, False, 0.25, COLS, ROWS)
+        self.assertEqual(pts[0], (10.0, 4.75))   # moving up out of the corner cell
+
+    def test_crossing_an_edge_draws_on_both_sides(self):
+        cur = [(0, 5), (31, 5), (30, 5)]
+        prev = [(31, 5), (30, 5), (29, 5)]
+        pts = render.glide_points(prev, cur, False, 0.5, COLS, ROWS)
+        self.assertEqual(pts[0], (31.5, 5.0))    # unwrapped: past the right edge
+        surf = self.glide(prev, cur, False, 0.5)
+        y = 5 * CELL + CELL // 2
+        right = surf.get_at((COLS * CELL - 1, y))[:3]
+        left = surf.get_at((0, y))[:3]
+        self.assertEqual(right, theme.ACCENT)    # the head straddles both edges
+        self.assertEqual(left, theme.ACCENT)
+
+    def test_long_snake_wrapping_many_times(self):
+        # Zig-zag across the right edge several times: the polyline drifts far
+        # outside the board in unwrapped space but must still draw on it.
+        cur = render.walk((3, 3), "R40D1L40D1R40", COLS, ROWS)
+        prev = self.previous(cur)
+        surf = self.glide(prev, cur, False, 0.6)
+        inked = sum(1 for x in range(0, COLS * CELL, CELL // 2)
+                    if surf.get_at((x, 3 * CELL + CELL // 2))[:3] == theme.INK)
+        self.assertGreater(inked, 20)
+
+    def test_not_moved_yet(self):
+        cur = [(10, 5), (9, 5), (8, 5)]
+        self.assertTrue(self.same(self.glide(list(cur), cur, False, 0.7), self.old(cur)))
+
+
 if __name__ == "__main__":
     unittest.main()

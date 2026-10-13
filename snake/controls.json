@@ -7,7 +7,9 @@
     "The 'joystick' section only applies to pads SDL does not recognise, and",
     "'pads' overrides it for pads whose name contains the given text.",
     "List a pad-name fragment in 'force_joystick' to ignore SDL's mapping for it.",
-    "Button numbers can be found with the 'evtest' or 'jstest' tools.",
+    "Button numbers can be found with the 'evtest' or 'jstest' tools. The defaults",
+    "follow Linux's standard numbering: A=0, B=1, X=2, Y=3, L=4, R=5, Select=6, Start=7.",
+    "If B chooses instead of going back on your pad, swap 0 and 1 between 'confirm' and 'back'.",
     "'l' and 'r' are the shoulder buttons, only used for the hidden L+R combo.",
     "'keyboard_with_pad': 'auto' ignores the keyboard (except Esc) while a pad is",
     "connected on Batocera only; 'ignore' or 'allow' force either behaviour."
@@ -18,8 +20,8 @@
   "keyboard_with_pad": "auto",
   "force_joystick": [],
   "joystick": {
-    "confirm": [0, 1, 2, 3],
-    "back": [6, 8],
+    "confirm": [0, 2, 3],
+    "back": [1, 6, 8],
     "pause": [7, 9],
     "l": [4],
     "r": [5],

@@ -240,11 +240,12 @@ def _stat_value(surf, text, lay, rect, value, colour, flash=False):
 STATS = (("score", "Score"), ("best", "Best"), ("time", "Time"))
 
 
-def play_layer(text, lay):
+def play_layer(text, lay, size=(config.BOARD_COLS, config.BOARD_ROWS)):
     """Everything on the gameplay screen that never changes during a game:
     ground, header frame and labels, pause icon, framed board and grid.
-    Drawn once per resolution and blitted each frame (much cheaper on a Pi
-    than redrawing the grid's 49 lines and the header text)."""
+    Drawn once per resolution and board size, and blitted each frame (much
+    cheaper on a Pi than redrawing the grid's lines and the header text)."""
+    cols, rows = size
     def make():
         surf = _new_surface((lay.width, lay.height))
         surf.fill(theme.BG)
@@ -255,19 +256,20 @@ def play_layer(text, lay):
         _vrule(surf, lay, hdr["pause"].x, 0, lay.header_h)
         render.draw_pause_icon(surf, lay, hdr["pause"])
         _hrule(surf, lay, lay.header_h - lay.rule, 0, lay.width)
-        render.draw_board(surf, lay.board, lay.rule, config.BOARD_COLS, config.BOARD_ROWS,
+        render.draw_board(surf, lay.board_for(cols, rows), lay.rule, cols, rows,
                           lay.cell, max(1, lay.px(1)))
         return surf
-    return _cached(("play_layer", lay.width, lay.height), make)
+    return _cached(("play_layer", lay.width, lay.height, cols, rows), make)
 
 
 def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
               score=210, best=480, seconds=102, flash=(), head=theme.ACCENT, show_board=True,
-              walls=False):
+              walls=False, glide=None, size=(config.BOARD_COLS, config.BOARD_ROWS)):
     """Gameplay screen. `flash` names header cells to highlight ("score",
     "best"); `head` recolours the snake's head (the death blink). With
-    show_board=False the board area is left for an overlay (the poster)."""
-    surf.blit(play_layer(text, lay), (0, 0))
+    show_board=False the board area is left for an overlay (the poster).
+    `size` is the board in cells (smaller on harder difficulties)."""
+    surf.blit(play_layer(text, lay, size), (0, 0))
     hdr = lay.play_header
     values = {"score": (fmt_score(score), theme.ACCENT), "best": (fmt_score(best), theme.INK),
               "time": (fmt_time(seconds), theme.INK)}
@@ -277,17 +279,29 @@ def draw_play(surf, text, lay, path=DEMO_PLAY_PATH, food=DEMO_PLAY_FOOD,
         value, colour = values[key]
         _stat_value(surf, text, lay, hdr[key], value, colour, key in flash)
     if show_board:
-        _draw_snake(surf, lay, path, food, head)
+        _draw_snake(surf, lay, path, food, head, glide, size)
     if show_board and walls:
         # Walls mode: a heavier ink frame says the edges are solid.
         t = lay.px(6)
-        pygame.draw.rect(surf, theme.INK, lay.board.inflate(2 * t, 2 * t), t)
+        pygame.draw.rect(surf, theme.INK, lay.board_for(*size).inflate(2 * t, 2 * t), t)
 
 
-def _draw_snake(surf, lay, path, food, head):
-    """Snake, food and wrap cues over the (cached) empty board."""
-    board, cell = lay.board, lay.cell
-    cols, rows = config.BOARD_COLS, config.BOARD_ROWS
+def _draw_snake(surf, lay, path, food, head, glide=None,
+                size=(config.BOARD_COLS, config.BOARD_ROWS)):
+    """Snake, food and wrap cues over the (cached) empty board. With `glide`
+    = (previous snake, ate, t) the snake is drawn part-way between cells."""
+    cols, rows = size
+    board, cell = lay.board_for(cols, rows), lay.cell
+    if glide is not None and path:
+        prev, ate, t = glide
+        foods = [food] if food else []
+        if ate and t < 1.0:
+            foods.append(path[0])  # the eaten food stays until the head reaches it
+        render.draw_rects(surf, board.topleft, [render.food_rect(f, cell) for f in foods])
+        render.draw_glide_snake(surf, board, cols, rows, cell, prev, path, ate, t, head)
+        cue_rows, cue_cols = render.wrap_cues(path, cols, rows)
+        render.draw_wrap_cues(surf, lay, board, cell, cue_rows, cue_cols)
+        return
     rects = [render.food_rect(food, cell)] if food else []
     rects += render.line_snake_rects(path, cols, rows, cell)
     if path and head != theme.ACCENT:
@@ -427,13 +441,15 @@ PICKER_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Skip", "Don’t s
 PICKER_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Skip", "Don’t save"))
 ENTRY_KEY_HINTS = (("Type", "Keyboard"), ("Delete", "Backspace"), ("Done", "Enter"))
 ENTRY_PAD_HINTS = (("Type", "A"), ("Delete", "B"), ("Done", "Start"))
+DIFFICULTY_KEY_HINTS = (("Move", "Arrows"), ("Play", "Enter"), ("Back", "Esc"))
+DIFFICULTY_PAD_HINTS = (("Move", "D-pad / Stick"), ("Play", "A"), ("Back", "B"))
 SETTINGS_KEY_HINTS = (("Move", "Arrows"), ("Change", "Enter"), ("Back", "Esc"))
 SETTINGS_PAD_HINTS = (("Move", "D-pad / Stick"), ("Change", "A"), ("Back", "B"))
 SECRET_KEY_HINTS = (("Move", "Arrows"), ("Choose", "Enter"), ("Back", "Esc"))
 SECRET_PAD_HINTS = (("Move", "D-pad / Stick"), ("Choose", "A"), ("Back", "B"))
-BOARD_KEY_HINTS = (("Scroll", "\u2191 / \u2193"), ("Wrap / Walls", "\u2190 / \u2192"),
+BOARD_KEY_HINTS = (("Scroll", "\u2191 / \u2193"), ("Board", "\u2190 / \u2192"),
                    ("Back", "Enter / Esc"))
-BOARD_PAD_HINTS = (("Scroll", "Up / Down"), ("Wrap / Walls", "Left / Right"), ("Back", "A or B"))
+BOARD_PAD_HINTS = (("Scroll", "Up / Down"), ("Board", "Left / Right"), ("Back", "A or B"))
 
 
 def _right_area(lay):
@@ -490,6 +506,14 @@ def draw_secret_menu(surf, text, lay, players, actions, focus, offset, hints, me
     return draw_choose_list(surf, text, lay, ("Players", "%d" % len(players)), "Players",
                             players, actions, focus, offset, hints, message=message,
                             empty="No players yet.")
+
+
+def draw_difficulty(surf, text, lay, header, options, actions, focus, hints):
+    """Difficulty: (name, board size) rows and a pinned Back; the header
+    shows the best on the highlighted board."""
+    label, best = header
+    draw_choose_list(surf, text, lay, (label, fmt_score(best)), "Difficulty",
+                     options, actions, focus, 0, hints)
 
 
 def draw_settings(surf, text, lay, best, options, actions, focus, hints):
@@ -633,11 +657,12 @@ def draw_segmented(surf, text, lay, x, y, options, width):
     return rect
 
 
-def draw_leaderboard(surf, text, lay, best, rows, offset, hints, modes=(("Wrap", True),),
+def draw_leaderboard(surf, text, lay, best, rows, offset, hints, modes=((("Wrap", True),),),
                      empty="No scores yet. Finish a game to add your name."):
-    """Every player on one mode's board, ranked by best score, in a ruled
-    table under a Wrap | Walls switch. `rows` is a list of (rank, name,
-    best, games). Returns (offset, visible)."""
+    """Every player on one board, ranked by best score, in a ruled table
+    under the board switches (`modes`: rows of (label, selected) options,
+    e.g. Wrap | Walls over Easy | Medium | Hard). `rows` is a list of (rank,
+    name, best, games). Returns (offset, visible)."""
     strip_top = draw_frame(surf, text, lay, "Best", fmt_score(best), hints)
     _intro(surf, text, lay, "Leaderboard", 80)
     x = lay.start_left.x + lay.start_pad_x
@@ -645,7 +670,10 @@ def draw_leaderboard(surf, text, lay, best, rows, offset, hints, modes=(("Wrap",
                  lay.px(280), [("Back", True)])
 
     area = _right_area(lay)
-    seg = draw_segmented(surf, text, lay, area.x, area.y, list(modes), area.w)
+    y = area.y
+    for options in modes:
+        seg = draw_segmented(surf, text, lay, area.x, y, list(options), area.w)
+        y = seg.bottom + lay.px(8)
     area = pygame.Rect(area.x, seg.bottom + lay.px(28), area.w,
                        area.bottom - seg.bottom - lay.px(28))
     cols = [("#", 0), ("Player", lay.px(56)), ("Best", area.w - lay.px(170)),

@@ -50,6 +50,17 @@ class LayoutTest(unittest.TestCase):
                 self.assertTrue(lay.start_right.contains(lay.demo_board))
                 self.assertLess(lay.demo_board.bottom + lay.px(60), lay.height)
 
+    def test_smaller_boards_are_centred_in_the_same_space(self):
+        for h in (1080, 720):
+            lay = layout.Layout(*layout.logical_size(h))
+            self.assertEqual(lay.board_for(32, 17), lay.board)
+            for cols, rows in ((24, 13), (16, 9)):
+                b = lay.board_for(cols, rows)
+                self.assertEqual(b.size, (cols * lay.cell, rows * lay.cell))
+                self.assertTrue(lay.board.contains(b))
+                self.assertLessEqual(abs(b.centerx - lay.board.centerx), 1)
+                self.assertLessEqual(abs(b.centery - lay.board.centery), 1)
+
     def test_text_minimum_size(self):
         lay = layout.Layout(1920, 1080)
         self.assertEqual(lay.text_px(11), layout.MIN_TEXT_1080)

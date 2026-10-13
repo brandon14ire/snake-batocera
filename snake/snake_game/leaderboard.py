@@ -5,13 +5,19 @@ score to an existing player rather than adding a new row, so the board can't
 fill up with repeats. Names are compared case-insensitively and stored in
 upper case, arcade style.
 
-There are two boards, one per mode: "wrap" (edges wrap around, the original
-rule) and "walls" (Settings → Edge wrap off). A player keeps one name across
-both, with a separate best score and game count in each; a mode's board
-lists only the players who have played that mode.
+There is one board per game mode: edges wrap or walls (Settings → Edge wrap)
+times the difficulty (Easy, Medium, Hard: the board size). A player keeps one
+name across all of them, with a separate best score and game count on each;
+a board lists only the players who have played it.
+
+Board keys: "wrap" and "walls" are the Easy boards (the original board, so
+scores saved before difficulties existed are already in the right place);
+the others are "wrap/medium", "walls/hard" and so on.
 """
 
 import time
+
+from .config import DIFFICULTIES, DIFFICULTY_LABELS
 
 MAX_NAME = 10
 MAX_PLAYERS = 100
@@ -19,12 +25,23 @@ MAX_SCORE = 9999
 NAME_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -."
 
 WRAP, WALLS = "wrap", "walls"
-MODES = (WRAP, WALLS)
-MODE_LABELS = {WRAP: "Wrap", WALLS: "Walls"}
 
 
-def mode_for(wrap):
-    return WRAP if wrap else WALLS
+def mode_for(wrap, difficulty="easy"):
+    """The board key for a game: edges wrap or walls, and the difficulty."""
+    base = WRAP if wrap else WALLS
+    return base if difficulty == "easy" else "%s/%s" % (base, difficulty)
+
+
+def split_mode(mode):
+    """A board key back into (wrap, difficulty)."""
+    base, _, difficulty = mode.partition("/")
+    return base == WRAP, difficulty or "easy"
+
+
+MODES = tuple(mode_for(w, d) for w in (True, False) for d in DIFFICULTIES)
+MODE_LABELS = {m: "%s \u00b7 %s" % ("Wrap" if split_mode(m)[0] else "Walls",
+                                     DIFFICULTY_LABELS[split_mode(m)[1]]) for m in MODES}
 
 
 def clean_name(raw):

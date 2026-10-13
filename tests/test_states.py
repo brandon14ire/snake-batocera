@@ -1,3 +1,4 @@
+import os
 import random
 import shutil
 import tempfile
@@ -8,7 +9,7 @@ from tests import GAME_DIR  # noqa: F401  (sets up sys.path)
 import pygame
 
 from snake_game import input as inp
-from snake_game import audio, layout, rules, screens, states, storage, theme
+from snake_game import audio, config, layout, rules, screens, states, storage, theme
 from snake_game.leaderboard import Leaderboard
 
 DOWN, UP, LEFT, RIGHT = (0, 1), (0, -1), (-1, 0), (1, 0)
@@ -63,17 +64,19 @@ class StatesTest(unittest.TestCase):
 
     def test_menu_start(self):
         self.menu()
+        self.assertIsInstance(self.send(act(inp.CONFIRM)), states.DifficultyState)
         self.assertIsInstance(self.send(act(inp.CONFIRM)), states.PlayState)
         self.menu()
-        self.assertIsInstance(self.send(act(inp.PAUSE)), states.PlayState)  # Start button
+        self.send(act(inp.PAUSE))                                    # Start button...
+        self.assertIsInstance(self.send(act(inp.PAUSE)), states.PlayState)  # ...twice
 
     def test_music_toggle(self):
         self.menu()
         settings = self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))
         self.assertIsInstance(settings, states.SettingsState)
-        self.send(act(inp.MOVE, DOWN), act(inp.CONFIRM))       # Music
+        self.send(act(inp.MOVE, DOWN), act(inp.MOVE, DOWN), act(inp.CONFIRM))  # Music
         self.assertFalse(self.session.music)
-        self.assertEqual(settings.options()[1], ("Music", "Off"))
+        self.assertEqual(settings.options()[2], ("Music", "Off"))
         self.draw()
         self.send(act(inp.MOVE, RIGHT))                        # left/right flips too
         self.assertTrue(self.session.music)
@@ -290,6 +293,7 @@ class ProgressionTest(unittest.TestCase):
         s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.CONFIRM))                       # Settings
         s.state.handle(act(inp.MOVE, DOWN))
+        s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.CONFIRM))                       # Music
         self.assertFalse(self.sound.music_on)
         self.assertEqual(self.store.load_settings(), {"music": False})
@@ -301,14 +305,15 @@ class ProgressionTest(unittest.TestCase):
         s.to_menu()
         s.state.handle(act(inp.MOVE, DOWN))
         s.state.handle(act(inp.MOVE, UP))
-        s.state.handle(act(inp.CONFIRM))
+        s.state.handle(act(inp.CONFIRM))                       # Start game
+        s.state.handle(act(inp.CONFIRM))                       # Easy
         play = s.state
         play.handle(act(inp.MOVE, UP))
         play.handle(act(inp.MOVE, UP))  # rejected: no sound
         self.eat(play)
         self.crash(play)
         self.assertEqual(self.sound.played,
-                         ["turn", "turn", "select", "turn", "eat", "gameover"])
+                         ["turn", "turn", "select", "select", "turn", "eat", "gameover"])
         s.state.update(states.DEATH_HOLD_SECONDS)
         picker = s.state
         self.assertIsInstance(picker, states.PlayerSelectState)
@@ -340,6 +345,7 @@ class ProgressionTest(unittest.TestCase):
     def test_score_flash(self):
         self.store.save_best(10)
         s = self.session()
+        s.smooth = False  # so only the flash asks for redraws
         s.new_game()
         play = s.state
         self.eat(play)
@@ -401,11 +407,22 @@ class SettingsTest(unittest.TestCase):
         self.assertFalse(s.wrap)
         self.assertFalse(settings.handle(act(inp.MOVE, RIGHT, repeat=True)))
         self.assertFalse(s.wrap)
-        settings.handle(act(inp.MOVE, DOWN))
-        settings.handle(act(inp.MOVE, DOWN))                      # Back
+        for _ in range(3):
+            settings.handle(act(inp.MOVE, DOWN))                  # ... Back
         self.assertFalse(settings.handle(act(inp.MOVE, RIGHT)))   # nothing to flip
         settings.handle(act(inp.CONFIRM))
         self.assertIsInstance(s.state, states.MenuState)
+
+    def test_smooth_movement_switch(self):
+        s = self.session()
+        self.assertTrue(s.smooth)
+        settings = self.open_settings(s)
+        settings.handle(act(inp.MOVE, DOWN))
+        self.assertEqual(settings.options()[1], ("Smooth movement", "On"))
+        settings.handle(act(inp.CONFIRM))
+        self.assertFalse(s.smooth)
+        self.assertEqual(self.store.load_settings(), {"smooth": False})
+        self.assertFalse(self.session().smooth)                   # after a restart
 
     def test_b_goes_back(self):
         s = self.session()
@@ -413,6 +430,19 @@ class SettingsTest(unittest.TestCase):
         settings.handle(act(inp.BACK))
         self.assertIsInstance(s.state, states.MenuState)
         self.assertTrue(s.running)
+
+    def test_b_never_changes_a_setting(self):
+        """B backs out from any row, recognised pad or not, changing nothing."""
+        for rows_down in range(4):
+            s = self.session()
+            settings = self.open_settings(s)
+            for _ in range(rows_down):
+                settings.handle(act(inp.MOVE, DOWN))
+            before = (s.wrap, s.smooth, s.music)
+            settings.handle(act(inp.BACK))
+            self.assertIsInstance(s.state, states.MenuState, rows_down)
+            self.assertEqual((s.wrap, s.smooth, s.music), before, rows_down)
+        self.assertEqual(self.store.load_settings(), {})
 
     def test_walls_end_the_game(self):
         self.store.save_setting("wrap", False)
@@ -441,6 +471,109 @@ class SettingsTest(unittest.TestCase):
             s.new_game()
             s.state.draw(surf, text, lay)
             s.toggle_wrap()
+
+
+class DifficultyTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.store = storage.Store(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def session(self):
+        return states.Session(store=self.store, rng_factory=lambda: random.Random(2))
+
+    def picker(self, s):
+        s.to_menu()
+        s.state.handle(act(inp.CONFIRM))                      # Start game
+        self.assertIsInstance(s.state, states.DifficultyState)
+        return s.state
+
+    def test_each_difficulty_is_a_smaller_board(self):
+        sizes = []
+        for i, difficulty in enumerate(config.DIFFICULTIES):
+            s = self.session()
+            picker = self.picker(s)
+            picker.menu.focus = i  # (the picker starts on the last choice)
+            picker.handle(act(inp.CONFIRM))
+            g = s.state.game
+            self.assertEqual((g.cols, g.rows), config.BOARD_SIZES[difficulty])
+            self.assertEqual(s.mode, "wrap" if difficulty == "easy" else "wrap/" + difficulty)
+            sizes.append(g.cols * g.rows)
+        self.assertEqual(sizes, sorted(sizes, reverse=True))  # Easy > Medium > Hard
+
+    def test_picker_remembers_the_last_choice(self):
+        s = self.session()
+        picker = self.picker(s)
+        self.assertEqual(picker.menu.current, "easy")         # the default
+        picker.handle(act(inp.MOVE, DOWN))
+        picker.handle(act(inp.MOVE, DOWN))
+        picker.handle(act(inp.CONFIRM))                       # Hard
+        self.assertEqual(self.store.load_settings(), {"difficulty": "hard"})
+        s2 = self.session()
+        self.assertEqual(self.picker(s2).menu.current, "hard")  # after a restart too
+        # Play again and Restart keep the board.
+        s.state.handle(act(inp.PAUSE))
+        s.state.handle(act(inp.MOVE, DOWN))
+        s.state.handle(act(inp.CONFIRM))                      # Restart
+        self.assertEqual((s.state.game.cols, s.state.game.rows), config.BOARD_SIZES["hard"])
+
+    def test_b_goes_back_to_the_menu(self):
+        s = self.session()
+        self.picker(s).handle(act(inp.BACK))
+        self.assertIsInstance(s.state, states.MenuState)
+        picker = self.picker(s)
+        for _ in range(3):
+            picker.handle(act(inp.MOVE, DOWN))                # Back
+        picker.handle(act(inp.CONFIRM))
+        self.assertIsInstance(s.state, states.MenuState)
+
+    def test_scores_go_on_the_boards_own_leaderboard(self):
+        s = self.session()
+        s.set_difficulty("hard")
+        s.toggle_wrap()                                       # walls, hard
+        s.new_game()
+        play = s.state
+        g = play.game
+        g.score = 70
+        g.snake.clear()
+        g.snake.extend([(g.cols - 1, 3), (g.cols - 2, 3), (g.cols - 3, 3)])
+        g.direction = rules.RIGHT
+        g.food = (1, 1)
+        play.update(1.0 / g.speed)                            # into the wall
+        over = s.state
+        over.update(states.DEATH_HOLD_SECONDS)
+        s.state.handle(act(inp.CONFIRM))                      # + New player
+        for c in "ZED":
+            s.state.handle(inp.Action(inp.TEXT, source="key", text=c))
+        s.state.handle(act(inp.CONFIRM, source="key"))
+        self.assertEqual(over.result.mode, "walls/hard")
+        board = Leaderboard.from_json(self.store.load_leaderboard())
+        zed = board.find("zed")
+        self.assertEqual((zed.best("walls/hard"), zed.played("wrap"), zed.played("walls")),
+                         (70, False, False))
+        s.commit_best()
+        self.assertEqual(self.store.load_best("walls/hard"), 70)
+        with open(os.path.join(self.tmp, "highscore.json")) as fh:
+            self.assertIn("best_walls_hard", fh.read())
+
+    def test_screens_draw_on_every_board(self):
+        pygame.font.init()
+        text = theme.Text(theme.Fonts())
+        surf = pygame.Surface((1280, 720))
+        lay = layout.Layout(1280, 720)
+        s = self.session()
+        self.picker(s).draw(surf, text, lay)
+        for difficulty in config.DIFFICULTIES:
+            for wrap in (True, False):
+                s.set_difficulty(difficulty)
+                s.wrap = wrap
+                s.new_game()
+                s.state.update(0.6 / s.state.game.speed)      # mid-glide
+                s.state.draw(surf, text, lay)
+                s.to_menu()
+                s.state.draw(surf, text, lay)
 
 
 class LeaderboardFlowTest(unittest.TestCase):
@@ -671,29 +804,38 @@ class LeaderboardFlowTest(unittest.TestCase):
         # Both are written: the wrap best came from the leaderboard (300).
         self.assertEqual((self.store.load_best("wrap"), self.store.load_best("walls")), (300, 90))
 
-    def test_leaderboard_switches_between_modes(self):
+    def test_leaderboard_switches_between_boards(self):
         board = self.s.leaderboard
         board.record("anna", 300, "wrap")
         board.record("tom", 50, "walls")
-        self.s.toggle_wrap()                                  # walls is the current mode
+        board.record("mia", 70, "walls/hard")
+        self.s.toggle_wrap()                                  # walls...
+        self.s.set_difficulty("hard")                         # ...on the Hard board
         screen = states.LeaderboardState(self.s)
         self.s.switch(screen)
-        self.assertEqual(screen.mode, "walls")                # opens on the current mode
-        self.assertEqual([r[1] for r in screen.rows()], ["TOM"])
-        self.assertTrue(screen.handle(act(inp.MOVE, RIGHT)))
+        self.assertEqual(screen.mode, "walls/hard")           # opens on the current board
+        self.assertEqual([r[1] for r in screen.rows()], ["MIA"])
+        self.assertEqual(screen.switches(), [[("Wrap", False), ("Walls", True)],
+                                             [("Easy", False), ("Medium", False), ("Hard", True)]])
+        self.assertTrue(screen.handle(act(inp.MOVE, RIGHT)))  # right: next board, wrapping
         self.assertEqual(screen.mode, "wrap")
         self.assertEqual([r[1] for r in screen.rows()], ["ANNA"])
         self.assertFalse(screen.handle(act(inp.MOVE, LEFT, repeat=True)))
-        self.assertTrue(screen.handle(act(inp.MOVE, LEFT)))
-        self.assertEqual(screen.mode, "walls")
+        self.assertTrue(screen.handle(act(inp.MOVE, LEFT)))   # left: previous board
+        self.assertEqual(screen.mode, "walls/hard")
+        seen = []
+        for _ in range(6):
+            screen.handle(act(inp.MOVE, RIGHT))
+            seen.append(screen.mode)
+        self.assertEqual(sorted(seen), sorted(states.MODES))  # all six boards
 
-    def test_secret_menu_shows_both_bests(self):
+    def test_secret_menu_shows_games_played(self):
         board = self.s.leaderboard
         board.record("anna", 300, "wrap")
-        board.record("anna", 40, "walls")
+        board.record("anna", 40, "walls/medium")
         board.record("tom", 50, "walls")
-        self.assertEqual(states.both_bests(board.find("anna")), "Wrap 0300 \u00b7 Walls 0040")
-        self.assertEqual(states.both_bests(board.find("tom")), "Wrap \u2014 \u00b7 Walls 0050")
+        self.assertEqual(states.games_played(board.find("anna")), "2 games")
+        self.assertEqual(states.games_played(board.find("tom")), "1 game")
 
     # -- the secret menu ----------------------------------------------------
     def open_secret(self, *players):

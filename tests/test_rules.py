@@ -211,6 +211,36 @@ class WallsTest(unittest.TestCase):
         self.assertEqual(g.head, (0, 5))
 
 
+class GlideStateTest(unittest.TestCase):
+    """What the smooth renderer reads from the rules."""
+
+    def test_previous_snake_and_progress(self):
+        g = game([(5, 5), (4, 5), (3, 5)], food=(20, 10))
+        self.assertEqual(g.prev_snake, [(5, 5), (4, 5), (3, 5)])  # not moved yet
+        g.update(0.5 / g.speed)
+        self.assertAlmostEqual(g.progress, 0.5)
+        g.update(0.5 / g.speed)
+        self.assertEqual(g.prev_snake, [(5, 5), (4, 5), (3, 5)])
+        self.assertEqual(list(g.snake), [(6, 5), (5, 5), (4, 5)])
+        self.assertFalse(g.ate_last)
+        self.assertLess(g.progress, 0.01)
+
+    def test_ate_last(self):
+        g = game([(5, 5), (4, 5), (3, 5)], food=(6, 5))
+        g.step()
+        self.assertTrue(g.ate_last)
+        g.food = (20, 10)
+        g.step()
+        self.assertFalse(g.ate_last)
+
+    def test_finished_game_shows_the_last_move_complete(self):
+        g = game([(5, 5), (6, 5), (6, 4), (5, 4), (4, 4)], direction=LEFT, food=(20, 10))
+        g.turn(UP)
+        g.update(1.0 / g.speed)
+        self.assertTrue(g.over)
+        self.assertEqual(g.progress, 1.0)
+
+
 class SpeedTest(unittest.TestCase):
     def test_ramp(self):
         self.assertEqual(rules.speed_for(0), 4.0)

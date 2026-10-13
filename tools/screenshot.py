@@ -223,6 +223,39 @@ def play_walls(surf, text, lay):
     p.draw(surf, text, lay)
 
 
+def play_glide(surf, text, lay):
+    """Mid-glide: the head 60% of the way round a corner, a wrap crossing."""
+    session = _session()
+    p = _play(session)
+    g = p.game
+    cur = list(g.snake)
+    g.prev_snake = cur[1:] + [cur[-1]]
+    g.prev_snake[-1] = (cur[-1][0] - 1, cur[-1][1])
+    g._acc = 0.6 / g.speed
+    p.draw(surf, text, lay)
+
+
+def difficulty(surf, text, lay):
+    session = _with_players(_session())
+    picker = states.DifficultyState(session)
+    picker.menu.focus = 1
+    picker.draw(surf, text, lay)
+
+
+def play_board(level, wrap=True):
+    def draw(surf, text, lay):
+        session = _session()
+        session.difficulty, session.wrap = level, wrap
+        p = states.PlayState(session, rng=__import__("random").Random(4))
+        g = p.game
+        g.snake.clear()
+        g.snake.extend(render.walk((g.cols // 2, g.rows // 2), "R3U2R4", g.cols, g.rows))
+        g.prev_snake = list(g.snake)
+        g.score, g.elapsed = 90, 41
+        p.draw(surf, text, lay)
+    return draw
+
+
 SCREENS = {
     "start": start(0), "start_pad": start(1), "play": play, "play_flash": play_flash,
     "pause": pause(), "disconnected": pause(disconnected=True),
@@ -237,7 +270,9 @@ SCREENS = {
     "secret_options": secret_options, "secret_confirm": secret_confirm,
     "secret_rename": secret_rename, "secret_done": secret_done,
     "settings": settings(True), "settings_walls": settings(False),
-    "start_walls": start_walls, "play_walls": play_walls,
+    "start_walls": start_walls, "play_walls": play_walls, "play_glide": play_glide,
+    "difficulty": difficulty, "play_medium": play_board("medium"),
+    "play_hard": play_board("hard"), "play_hard_walls": play_board("hard", wrap=False),
 }
 
 

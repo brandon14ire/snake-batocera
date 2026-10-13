@@ -262,7 +262,8 @@ class ManagerTest(unittest.TestCase):
 
     def test_joystick_buttons(self):
         mgr = self.make("joystick", {"joystick": {"dpad_buttons": {"left": 13}}})
-        cases = [(0, inp.CONFIRM, None), (3, inp.CONFIRM, None), (6, inp.BACK, None),
+        cases = [(0, inp.CONFIRM, None), (2, inp.CONFIRM, None), (3, inp.CONFIRM, None),
+                 (1, inp.BACK, None), (6, inp.BACK, None),
                  (9, inp.PAUSE, None), (13, inp.MOVE, LEFT)]
         for button, kind, vec in cases:
             self.wait(100)

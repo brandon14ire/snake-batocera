@@ -6,6 +6,8 @@ relative to the board's top-left, mirroring the design's `build('line', ...)`.
 
 import re
 
+import pygame
+
 from . import theme
 from .layout import Layout
 
@@ -130,3 +132,94 @@ def draw_pause_icon(surf, lay, rect):
     y = rect.centery - bar_h // 2
     surf.fill(theme.INK, (x, y, bar_w, bar_h))
     surf.fill(theme.INK, (x + bar_w + gap, y, bar_w, bar_h))
+
+
+# -- smooth movement ---------------------------------------------------------
+# The logic still moves one cell per step. For drawing, the snake glides from
+# where it was before the latest step (prev) to where it is now (cur) as the
+# next step's time passes (t = 0..1): the head slides into its new cell and,
+# unless the snake just ate, the tail slides out of its old one. Positions are
+# continuous cell coordinates, unwrapped so the polyline never jumps across
+# the board; anything that runs past an edge is drawn again on the opposite
+# side (the board wraps).
+
+def _toward(a, b, cols, rows):
+    """The step from cell a to cell b, taking the short way round the board."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    dx -= cols * round(dx / cols)
+    dy -= rows * round(dy / rows)
+    return dx, dy
+
+
+def glide_points(prev, cur, ate, t, cols, rows):
+    """The drawn snake as a polyline of (x, y) cell positions, head first."""
+    if not prev or not cur or list(prev) == list(cur):
+        # No move yet (a new game): nothing glides, or the tail would creep.
+        return [tuple(map(float, c)) for c in cur]
+    dx, dy = _toward(prev[0], cur[0], cols, rows)
+    raw = [(prev[0][0] + dx * t, prev[0][1] + dy * t)] + [tuple(map(float, c)) for c in prev]
+    if not ate and len(prev) >= 2:
+        tx, ty = _toward(prev[-1], prev[-2], cols, rows)
+        raw[-1] = (prev[-1][0] + tx * t, prev[-1][1] + ty * t)
+    points = [raw[0]]
+    for x, y in raw[1:]:
+        px, py = points[-1]
+        ddx, ddy = x - px, y - py
+        point = (px + ddx - cols * round(ddx / cols), py + ddy - rows * round(ddy / rows))
+        if len(points) >= 2 and _straight(points[-2], points[-1], point):
+            points[-1] = point  # one long segment per straight run: fewer rects
+        else:
+            points.append(point)
+    return points
+
+
+def _straight(a, b, c):
+    """True if a -> b -> c continue in the same direction along one axis."""
+    if a[1] == b[1] == c[1]:
+        return (b[0] - a[0]) * (c[0] - b[0]) > 0
+    if a[0] == b[0] == c[0]:
+        return (b[1] - a[1]) * (c[1] - b[1]) > 0
+    return False
+
+
+def glide_rects(prev, cur, ate, t, cols, rows, cell):
+    """(x, y, w, h) stroke rects for the gliding snake, plus the head rect,
+    relative to the board, in unwrapped pixels (may lie outside the board)."""
+    stroke, o = Layout.stroke(cell)
+    half = stroke / 2.0
+    pts = [((x * cell) + o + half, (y * cell) + o + half)
+           for x, y in glide_points(prev, cur, ate, t, cols, rows)]
+    rects = []
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        x0, x1 = int(round(min(ax, bx) - half)), int(round(max(ax, bx) + half))
+        y0, y1 = int(round(min(ay, by) - half)), int(round(max(ay, by) + half))
+        rects.append((x0, y0, x1 - x0, y1 - y0))
+    inset = int(round(cell * 4 / 28))
+    hx, hy = pts[0]
+    size = cell - 2 * inset
+    head = (int(round(hx - cell / 2.0 + inset)), int(round(hy - cell / 2.0 + inset)), size, size)
+    return rects, head
+
+
+def _fill_wrapped(surf, board, rect, colour):
+    """Fill a board-relative rect, repeating it across the board's edges.
+
+    Each piece is trimmed to the board here rather than with set_clip:
+    classic pygame 2.6.1 fills a rect that starts left of (or above) the
+    surface from the edge with its full width, instead of cutting it off."""
+    w_board, h_board = board.size
+    x, y, w, h = rect
+    x %= w_board
+    y %= h_board
+    for xx in (x, x - w_board) if x + w > w_board else (x,):
+        for yy in (y, y - h_board) if y + h > h_board else (y,):
+            piece = pygame.Rect(board.x + xx, board.y + yy, w, h).clip(board)
+            if piece.w and piece.h:
+                surf.fill(colour, piece)
+
+
+def draw_glide_snake(surf, board, cols, rows, cell, prev, cur, ate, t, head_colour):
+    rects, head = glide_rects(prev, cur, ate, t, cols, rows, cell)
+    for r in rects:
+        _fill_wrapped(surf, board, r, theme.INK)
+    _fill_wrapped(surf, board, head, head_colour)

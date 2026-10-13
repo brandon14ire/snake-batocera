@@ -145,12 +145,21 @@ with or without a pad plugged in. Set `"keyboard_with_pad"` in
 The optional file `snake/controls.json` adjusts controller handling. Most pads
 are recognised by SDL and need no changes. For pads SDL doesn't recognise, the
 `joystick` section gives the raw button, hat and axis numbers (find them with
-`evtest` or `jstest`). The `pads` section overrides them for pads whose name
+`evtest` or `jstest`). Its defaults follow Linux's standard numbering
+(A=0, B=1, X=2, Y=3, L=4, R=5, Select=6, Start=7), so B goes back just as on a
+recognised pad; if B chooses instead on your pad, swap 0 and 1 between
+`confirm` and `back`. The `pads` section overrides them for pads whose name
 contains the given text. `--info` (see Troubleshooting) shows whether each pad
 is recognised. If the file is missing or invalid, the built-in defaults are
 used and a warning is written to the log.
 
 ## How the game plays
+
+- **Start game** first asks for the **difficulty**: the smaller the board,
+  the harder it is. **Easy** is the full 32×17 board, **Medium** 24×13 and
+  **Hard** 16×9 (same size cells, so a harder board is physically smaller on
+  screen). Your last choice is already selected, so it's one press of A; B goes
+  back. Play again and Restart keep the same board.
 
 - The snake starts slowly, at 4 cells a second, and every food makes it a
   little faster (0.2 cells a second more), up to 15 after 55 foods. Each food
@@ -162,6 +171,9 @@ used and a warning is written to the log.
 - With **Edge wrap** turned off in Settings, the edges are walls: the board
   gets a heavier border, and running into an edge ends the game too.
 - Moving into the cell your tail is leaving is allowed.
+- The snake glides smoothly from cell to cell (Settings → Smooth movement).
+  The rules still work cell by cell: a turn takes effect at the cell the head
+  is moving into, exactly as it looks.
 - Up to two turns can be queued between moves, and a turn back the way you came
   is ignored. Quick presses can never reverse the snake into itself.
 - When the game ends, the board freezes as it was before the fatal move and
@@ -181,12 +193,12 @@ used and a warning is written to the log.
 The game keeps a list of everyone who has played, each with their own best
 score, rather than a list of every game (so it can't fill up with repeats).
 
-There are **two leaderboards**, one per mode: **Wrap** (edges wrap, the
-default) and **Walls** (Settings → Edge wrap off). A player keeps one name
-across both, with a separate best score and game count on each; a board only
-lists players who have played that mode. A game's score always goes on the
-board for the mode it was played in. The best score in the header is per mode
-too ("Walls best" on the start screen when walls are on).
+There are **six leaderboards**: **Wrap** or **Walls** (Settings → Edge wrap)
+times **Easy**, **Medium** or **Hard**. A player keeps one name across all of
+them, with a separate best score and game count on each; a board only lists
+players who have played it. A game's score always goes on the board it was
+played on. The best score in the header is per board too (the start screen
+says which, e.g. "WRAP · EASY BEST").
 
 - **After a game that scored something**, the game asks **Who played?** It
   lists the saved names, most recent first, with the last player already
@@ -201,10 +213,10 @@ too ("Walls best" on the start screen when walls are on).
 - **The results screen** then shows the player's name, their personal best,
   their rank and the time. Beating your own earlier best is marked in ink.
 - **Main menu → Leaderboard** shows one board at a time, starting with the
-  mode currently set in Settings: every player on it ranked by best score,
-  with how many games they've played in that mode. **Left/right** switches
-  between Wrap and Walls; up and down scroll; any of A, B, Enter or Esc goes
-  back.
+  one you'd play next: every player on it ranked by best score, with how many
+  games they've played on it. Two switches at the top show which board it is
+  (Wrap | Walls, Easy | Medium | Hard); **left/right** steps through all six;
+  up and down scroll; any of A, B, Enter or Esc goes back.
 - On **Who played?**, each name shows its best in the mode just played ("—"
   if they haven't played it yet).
 
@@ -214,9 +226,9 @@ On the **main menu**, **hold L and R together for 2 seconds** on the
 controller, or press **Ctrl+Shift+A** on a keyboard. Nothing on screen hints
 that it exists.
 
-- It lists every player with their best on each board. Choose one for
-  **Rename**, **Remove** or **Cancel**; both apply to the player on both
-  boards.
+- It lists every player with how many games they've played. Choose one to
+  see their best on each board they've played, then **Rename**, **Remove** or
+  **Cancel**; both apply to the player on every board.
 - **Rename** opens the keyboard with the current name filled in. The player's
   best score and games are kept. A name another player already has is
   refused, so two players can't end up with the same name.
@@ -251,19 +263,20 @@ dropped.
   that was the only mode then.
 ## Settings
 
-**Main menu → Settings** has two switches. Move to one and press A (or Enter),
+**Main menu → Settings** has three switches. Move to one and press A (or Enter),
 or push left/right, to flip it. Changes are saved straight away.
 
 | Setting | On | Off |
 |---|---|---|
 | Edge wrap | Leaving one side brings you back on the opposite side (the original rule) | The edges are walls; hitting one ends the game. Applies from the next game |
+| Smooth movement | The snake glides between cells | It moves a cell at a time. Turn this off if the game stutters on a slow machine: gliding redraws the screen every frame |
 | Music | Background music plays | Silence (sound effects still play) |
 
 Both are stored, with the options below, in `settings.json` in the save
 folder. The file can also be edited by hand:
 
 ```json
-{ "render_height": 1080, "safe_margin": 0.0, "music": true, "wrap": true, "perf_log": false }
+{ "render_height": 1080, "safe_margin": 0.0, "music": true, "wrap": true, "smooth": true, "difficulty": "easy", "perf_log": false }
 ```
 
 - `render_height`: `1080` (default) or `720`. The game draws at this height and
@@ -274,6 +287,10 @@ folder. The file can also be edited by hand:
   keys in the file are kept.
 - `wrap`: `true` (default) or `false`. The Edge wrap switch in Settings writes
   this.
+- `smooth`: `true` (default) or `false`. The Smooth movement switch in Settings
+  writes this.
+- `difficulty`: `"easy"` (default), `"medium"` or `"hard"`: the last choice on
+  the Difficulty screen.
 - `perf_log`: `true` logs frame statistics to `snake.log` every 10 seconds,
   for checking speed on the device. A summary for the whole session is always
   logged at exit, for example:
@@ -289,7 +306,7 @@ folder. The file can also be edited by hand:
 
 | File | Contents |
 |---|---|
-| `highscore.json` | the best score in each mode: `{"best": 480, "best_walls": 120}` (`best` is wrap) |
+| `highscore.json` | the best score on each board: `"best"` (Wrap · Easy), `"best_walls"` (Walls · Easy), `"best_wrap_medium"`, `"best_walls_hard"` and so on |
 | `leaderboard.db` | the leaderboards: an SQLite database with a `scores` table, one row per player per mode (name, mode, best, games, last_played) |
 | `leaderboard.json` | only used if SQLite isn't available (see Leaderboard) |
 | `settings.json` | the settings above |
@@ -316,7 +333,7 @@ python /userdata/roms/pygame/snake/snake.pygame --info
 | Snake isn't listed | Check the path is `/userdata/roms/pygame/snake/snake.pygame`, then run Update gamelists. |
 | It starts and goes straight back to the menu | Read `snake.log`; the error is at the end. |
 | "Something went wrong" screen | The game hit an error. The details are in `snake.log`. |
-| Slow or jerky | Set `"render_height": 720` in `settings.json`. Set `"perf_log": true` to measure. |
+| Slow or jerky | Turn off Settings → Smooth movement, or set `"render_height": 720` in `settings.json`. Set `"perf_log": true` to measure. |
 | Picture cut off at the edges | Set `"safe_margin": 0.03` (or up to `0.1`). |
 | Controller does nothing | `--info` lists pads. A pad shown as "raw joystick" uses the `controls.json` mapping; adjust its button numbers. |
 | Each press counts twice | Check `"keyboard_with_pad"` in `controls.json` is `"auto"` or `"ignore"`. |
